@@ -126,6 +126,15 @@ test('Две несовместимые локальные копии одной
   assert.deepEqual(indexed.get(key), second);
 });
 
+test('Отсутствующее и undefined служебное поле не создают ложный конфликт копий', async (t) => {
+  const { local, indexed } = browserStorage(t);
+  const key = syncStorageKey(endpoint, '1001');
+  const current = envelope(data('home'), 4);
+  local.set(key, JSON.stringify(current));
+  indexed.set(key, { ...copy(current), conflictRemote: undefined });
+  assert.deepEqual(JSON.parse(JSON.stringify(await createBrowserSyncStorage(key).load())), current);
+});
+
 test('Недоступность обоих локальных хранилищ не считается успешным сохранением', async (t) => {
   const { availability } = browserStorage(t);
   availability.local = false;

@@ -48,7 +48,9 @@ export function createBrowserSyncStorage(key: string): SyncStorage {
       try { const raw = await read(key); accessible = true; const saved = envelope(raw); if (saved) copies.push(saved); } catch (error) { malformed ??= error; }
       if (!accessible || (!copies.length && malformed)) throw malformed ?? new Error('Хранилище устройства недоступно.');
       copies.sort((a, b) => b.sequence - a.sequence);
-      if (copies.length === 2 && copies[0].sequence === copies[1].sequence && !equal(copies[0], copies[1])) throw new Error('На устройстве найдены две разные копии одной версии. Они сохранены без изменений.');
+      // IndexedDB preserves undefined object properties while JSON storage
+      // drops them. Compare their JSON representations, not storage artefacts.
+      if (copies.length === 2 && copies[0].sequence === copies[1].sequence && !equal(JSON.parse(JSON.stringify(copies[0])), JSON.parse(JSON.stringify(copies[1])))) throw new Error('На устройстве найдены две разные копии одной версии. Они сохранены без изменений.');
       return copies[0] ? copy(copies[0]) : null;
     },
     async save(value) {
