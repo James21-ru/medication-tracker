@@ -1,5 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Cabinet, Medication } from './domain/models';
+import {
+  hasPackageEdits, lookupMedication, manualStock, medicationDraft, medicationForms, packageSize,
+  type MedicationDraft, type MedicationScan,
+} from './domain/medication-barcode';
 import { BarcodeScanner } from './barcode-scanner';
 import { expiryDateToIso, formatExpiryDate } from './date-input';
 import { useLifeCare } from './state/lifecare-store';
@@ -7,48 +11,183 @@ import { Icon } from './ui/icons';
 import { Sheet } from './ui/sheet';
 import { SheetPresence } from './ui/sheet-presence';
 
-const forms = ['Таблетка', 'Капсула', 'Раствор', 'Капли', 'Сироп', 'Мазь или крем', 'Другая форма'];
-type Draft = { name: string; form: string; packageDose: string; quantity: string; unit: string; expiresOn: string; barcode: string };
-const initialDraft: Draft = { name: '', form: 'Таблетка', packageDose: '', quantity: '', unit: 'шт.', expiresOn: '', barcode: '' };
+const messages = {
+  loading: 'Ищем препарат в справочнике…',
+  disabled: 'Справочник не подключен. Заполните карточку вручную.',
+  unavailable: 'Справочник недоступен. Повторите поиск или заполните карточку вручную.',
+  invalid: 'Справочник отклонил код. Проверьте цифры на упаковке.',
+  not_found: 'Код не найден среди действующих записей. Заполните карточку вручную.',
+  ambiguous: 'Коду соответствует несколько препаратов. Заполните карточку вручную.',
+};
+
+function ScanResult({ scan, apply, clear }: { scan: MedicationScan; apply: () => void; clear: () => void }) {
+  const { result } = scan;
+  const size = packageSize(scan);
+  return <div className="lc-barcode-value" role="status">
+    <span>GTIN {scan.gtin}</span>
+    {result.status === 'found' ? <>
+      <strong>{result.medication.package || result.medication.name}</strong>
+      {size && <span>В полной упаковке <b>{size.quantity.replace('.', ',')} {size.unit}</b></span>}
+      {result.medication.form && <span>{result.medication.form.toLocaleLowerCase('ru-RU')}</span>}
+      {!result.medication.package && result.medication.dosage && <span>{result.medication.dosage}</span>}
+      {result.medication.manufacturer && <span>{result.medication.manufacturer}</span>}
+      {result.medication.registration_number && <span>РУ {result.medication.registration_number}</span>}
+      <span>Сверьте данные с упаковкой.</span>
+      {!scan.autofill && <>
+        <span>Чтобы оставить введенные данные, уберите код.</span>
+        <button className="lc-scan-button" onClick={apply}>Использовать данные упаковки</button>
+      </>}
+    </> : <span>{messages[result.status]}</span>}
+    <button className="lc-text-button" onClick={clear}>Убрать код</button>
+  </div>;
+}
 
 export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabinet; onClose: () => void; onAdded?: (medication: Medication) => void }) {
   const { addMedication } = useLifeCare();
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
-  const [draft, setDraft] = useState<Draft>(initialDraft);
+  const [manual, setManual] = useState<Partial<MedicationDraft>>({});
+  const [scan, setScan] = useState<MedicationScan | null>(null);
+  const [replacement, setReplacement] = useState<string | null>(null);
+  const draft = medicationDraft(scan, manual);
+  const size = scan?.autofill ? packageSize(scan) : null;
+  const pending = scan?.result.status === 'loading' ? scan.gtin : null;
+  const needsChoice = scan?.result.status === 'found' && !scan.autofill;
+  const forms = medicationForms(scan?.result.status === 'found' ? scan.result.medication.form?.trim() ?? '' : draft.form);
   const [error, setError] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const savingRef = useRef(false);
   const [operationId] = useState(() => `medication-${crypto.randomUUID()}`);
-  const update = (patch: Partial<Draft>) => { setDraft((current) => ({ ...current, ...patch })); setError(''); };
+  useEffect(() => {
+    if (!pending) return;
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4_000);
+    const catalog = import.meta.env.LIFECARE_CATALOG_DEV ? './catalog' : undefined;
+    void lookupMedication(import.meta.env.VITE_CATALOG_API_BASE_URL, pending, controller.signal, catalog).then((result) => {
+      if (active) setScan((current) => current?.gtin === pending ? { ...current, result } : current);
+    });
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
+  }, [pending]);
+
+  const search = (gtin: string, edits: Partial<MedicationDraft>) => {
+    const autofill = !edits.name?.trim() && !edits.form && !edits.packageDose?.trim();
+    setManual(autofill ? manualStock(edits) : edits);
+    setScan({ gtin, result: { status: 'loading' }, autofill });
+    setReplacement(null);
+  };
+  const detect = (gtin: string) => {
+    setScannerOpen(false);
+    setError('');
+    if (scan?.gtin !== gtin && hasPackageEdits(manual)) {
+      setReplacement(gtin);
+      return;
+    }
+    search(gtin, manual);
+  };
+  const update = (patch: Partial<MedicationDraft>) => {
+    setManual((current) => ({ ...current, ...patch }));
+    if (pending) setScan((current) => current && { ...current, autofill: false });
+    setError('');
+  };
   const back = () => { setError(''); setStep((current) => Math.max(0, current - 1) as 0 | 1 | 2); };
   const next = async () => {
-    if (savingRef.current) return;
+    if (savingRef.current || pending || needsChoice || replacement) return;
     if (step === 0) {
       if (!draft.name.trim()) { setError('Введите название препарата.'); return; }
       setStep(1);
       return;
     }
-    if (step === 1) { setStep(2); return; }
+    if (step === 1) {
+      if (!draft.form) { setError('Выберите форму препарата.'); return; }
+      setStep(2);
+      return;
+    }
     if (!draft.quantity.trim() || !Number.isFinite(Number(draft.quantity)) || Number(draft.quantity) < 0) { setError('Укажите количество: ноль или положительное число.'); return; }
     if (draft.expiresOn && !expiryDateToIso(draft.expiresOn)) { setError('Введите существующую дату в формате ДД.ММ.ГГ или ДД.ММ.ГГГГ.'); return; }
     savingRef.current = true; setSaving(true); setSubmitted(true); setError('');
     try {
-      const medication = await addMedication({ cabinetId: cabinet.id, name: draft.name.trim(), category: null, form: draft.form, packageDose: draft.packageDose.trim() || null, barcode: draft.barcode || null, quantity: Number(draft.quantity), unit: draft.unit, expiresOn: draft.expiresOn ? expiryDateToIso(draft.expiresOn) : null }, operationId);
+      const medication = await addMedication({
+        cabinetId: cabinet.id, name: draft.name.trim(), category: null, form: draft.form,
+        packageDose: draft.packageDose.trim() || null, barcode: scan && scan.result.status !== 'invalid' ? scan.gtin : null,
+        quantity: Number(draft.quantity), unit: draft.unit, expiresOn: draft.expiresOn ? expiryDateToIso(draft.expiresOn) : null,
+      }, operationId);
       if (onAdded) { onAdded(medication); return; }
       setStep(3);
     } catch (reason) { setError(`${reason instanceof Error ? reason.message : 'Не удалось сохранить препарат.'} Повтор сохранит те же данные.`); }
     finally { savingRef.current = false; setSaving(false); }
   };
-  const footer = step === 3
+  const footer = replacement ? <div className="lc-flow-actions">
+    <button className="lc-secondary-button" onClick={() => setReplacement(null)}>Отмена</button>
+    <button className="lc-primary-button" onClick={() => search(replacement, {})}>Сменить упаковку</button>
+  </div> : step === 3
     ? <button className="lc-primary-button" onClick={onClose}>Готово</button>
-    : <div className="lc-flow-actions">{step > 0 ? <button className="lc-secondary-button" disabled={saving || submitted} onClick={back}>Назад</button> : null}<button className="lc-primary-button" disabled={saving} onClick={() => void next()}>{saving ? 'Сохраняем...' : step === 2 ? 'Сохранить препарат' : 'Продолжить'}</button></div>;
+    : <div className="lc-flow-actions">
+      {step > 0 ? <button className="lc-secondary-button" disabled={saving || submitted} onClick={back}>Назад</button> : null}
+      <button className="lc-primary-button" disabled={saving || !!pending || needsChoice} onClick={() => void next()}>
+        {saving ? 'Сохраняем...' : step === 2 ? 'Сохранить препарат' : 'Продолжить'}
+      </button>
+    </div>;
 
   return <><Sheet stepKey={step} title={step === 3 ? 'Препарат добавлен' : 'Новый препарат'} onClose={() => { if (!savingRef.current) onClose(); }} footer={footer}>
-    {step === 0 ? <section className="lc-flow lc-flow--compact"><p className="lc-eyebrow">НОВЫЙ ПРЕПАРАТ</p><h3>Как называется препарат?</h3><label className="lc-field lc-field--name"><input disabled={saving || submitted} aria-label="Название препарата" value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Например, Ибупрофен" /></label><button className="lc-scan-button" onClick={() => setScannerOpen(true)}><Icon name="barcode" />Сканировать штрихкод</button>{draft.barcode ? <p className="lc-barcode-value">Штрихкод распознан</p> : null}{error ? <p className="lc-form-error" role="alert">{error}</p> : null}</section> : null}
-    {step === 1 ? <section className="lc-flow lc-flow--compact"><p className="lc-eyebrow">ОПИСАНИЕ ПРЕПАРАТА</p><h3>Форма и дозировка</h3><p>Укажите данные с упаковки. Дозировку можно добавить позже.</p><div className="lc-split-fields lc-split-fields--balanced"><label className="lc-field">Форма<select disabled={saving || submitted} value={draft.form} onChange={(event) => update({ form: event.target.value })}>{forms.map((item) => <option key={item}>{item}</option>)}</select></label><label className="lc-field">Дозировка <small>Необязательно</small><input disabled={saving || submitted} value={draft.packageDose} onChange={(event) => update({ packageDose: event.target.value })} placeholder="400 мг" /></label></div></section> : null}
-    {step === 2 ? <section className="lc-flow lc-flow--compact"><p className="lc-eyebrow">ОСТАТОК В УПАКОВКЕ</p><h3>Количество и срок годности</h3><p>Запас указывается для одной упаковки. Срок годности можно добавить позже.</p><div className="lc-split-fields lc-split-fields--balanced"><label className="lc-field">Количество<input disabled={saving || submitted} inputMode="decimal" value={draft.quantity} onChange={(event) => update({ quantity: event.target.value.replace(',', '.') })} placeholder="0" /></label><label className="lc-field">Единица<select disabled={saving || submitted} value={draft.unit} onChange={(event) => update({ unit: event.target.value })}><option>шт.</option><option>мл</option><option>г</option></select></label></div><label className="lc-field">Срок годности <small>Необязательно</small><input disabled={saving || submitted} value={draft.expiresOn} onChange={(event) => update({ expiresOn: formatExpiryDate(event.target.value) })} placeholder="ДД.ММ.ГГ" inputMode="numeric" autoComplete="off" maxLength={10} /></label>{error ? <p className="lc-form-error" role="alert">{error}</p> : null}</section> : null}
+    {replacement ? <section className="lc-flow lc-flow--compact">
+      <h3>Сменить упаковку?</h3>
+      <p>Для нового кода {replacement} откроется чистая карточка. Введенные данные, включая остаток и срок годности, будут сброшены.</p>
+    </section> : step === 0 ? <section className="lc-flow lc-flow--compact">
+      <p className="lc-eyebrow">НОВЫЙ ПРЕПАРАТ</p><h3>Как называется препарат?</h3>
+      <label className="lc-field lc-field--name">
+        <input disabled={saving || submitted} aria-label="Название препарата" value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Например, Ибупрофен" />
+      </label>
+      <button className="lc-scan-button" onClick={() => setScannerOpen(true)}>
+        <Icon name="barcode" />{scan ? 'Сканировать снова' : 'Сканировать штрихкод'}
+      </button>
+      {scan && <ScanResult scan={scan} clear={() => { setScan(null); setError(''); }} apply={() => {
+        setManual(manualStock(manual));
+        setScan({ ...scan, autofill: true });
+        setError('');
+      }} />}
+      {error ? <p className="lc-form-error" role="alert">{error}</p> : null}
+    </section> : null}
+    {step === 1 ? <section className="lc-flow lc-flow--compact">
+      <p className="lc-eyebrow">ОПИСАНИЕ ПРЕПАРАТА</p><h3>Форма и дозировка</h3>
+      <p>Укажите данные с упаковки. Дозировку можно добавить позже.</p>
+      <div className="lc-split-fields lc-split-fields--balanced">
+        <label className="lc-field">Форма
+          <select disabled={saving || submitted} value={draft.form} onChange={(event) => update({ form: event.target.value })}>
+            {!draft.form && <option value="" disabled>Выберите форму</option>}
+            {forms.map((item) => <option key={item}>{item}</option>)}
+          </select>
+        </label>
+        <label className="lc-field">Дозировка <small>Необязательно</small>
+          <input disabled={saving || submitted} value={draft.packageDose} onChange={(event) => update({ packageDose: event.target.value })} placeholder="400 мг" />
+        </label>
+      </div>
+      {error ? <p className="lc-form-error" role="alert">{error}</p> : null}
+    </section> : null}
+    {step === 2 ? <section className="lc-flow lc-flow--compact">
+      <p className="lc-eyebrow">ОСТАТОК В УПАКОВКЕ</p><h3>Количество и срок годности</h3>
+      {size
+        ? <p>В полной упаковке <strong>{size.quantity.replace('.', ',')} {size.unit}</strong><br />Если упаковка открыта, укажите, сколько осталось.</p>
+        : <p>Укажите, сколько препарата осталось в одной упаковке. Срок годности можно добавить позже.</p>}
+      <div className="lc-split-fields lc-split-fields--balanced">
+        <label className="lc-field">Количество
+          <input disabled={saving || submitted} inputMode="decimal" value={draft.quantity}
+            onChange={(event) => update({ quantity: event.target.value.replace(',', '.'), unit: draft.unit })} placeholder="0" />
+        </label>
+        <label className="lc-field">Единица
+          <select disabled={saving || submitted} value={draft.unit} onChange={(event) => update({ unit: event.target.value })}>
+            <option>шт.</option><option>мл</option><option>г</option>
+          </select>
+        </label>
+      </div>
+      <label className="lc-field">Срок годности <small>Необязательно</small>
+        <input disabled={saving || submitted} value={draft.expiresOn}
+          onChange={(event) => update({ expiresOn: formatExpiryDate(event.target.value) })}
+          placeholder="ДД.ММ.ГГ" inputMode="numeric" autoComplete="off" maxLength={10} />
+      </label>
+      {error ? <p className="lc-form-error" role="alert">{error}</p> : null}
+    </section> : null}
     {step === 3 ? <div className="lc-success"><div><Icon name="check" /></div><h3>{draft.name}</h3><p>{draft.form}{draft.packageDose ? ` · ${draft.packageDose}` : ''}</p><strong>Препарат добавлен в «{cabinet.name}»</strong><button className="lc-text-button" onClick={onClose}>Настроить прием позже</button></div> : null}
-  </Sheet><SheetPresence>{scannerOpen ? <BarcodeScanner onClose={() => setScannerOpen(false)} onDetected={(barcode) => { update({ barcode }); setScannerOpen(false); }} /> : null}</SheetPresence></>;
+  </Sheet><SheetPresence>{scannerOpen ? <BarcodeScanner onClose={() => setScannerOpen(false)} onDetected={detect} /> : null}</SheetPresence></>;
 }

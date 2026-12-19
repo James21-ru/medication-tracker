@@ -50,6 +50,18 @@
 .lc-package-list span { flex: 1 1 140px; min-width: 0; }
 .lc-package-list em { flex: 0 0 auto; }
 
+.lc-barcode-value {
+  display: grid;
+  gap: 5px;
+  padding: 14px;
+  border: 1px solid var(--lc-line);
+  border-radius: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.lc-barcode-value strong { color: var(--lc-ink); font-size: 16px; }
+.lc-barcode-value button { justify-self: start; min-height: 38px; margin: 0; }
+
 /* Поля и действия остаются доступны при переносе подписи на две строки. */
 .lc-split-fields,
 .lc-schedule-time-row,

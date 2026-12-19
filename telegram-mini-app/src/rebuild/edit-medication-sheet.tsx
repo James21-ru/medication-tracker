@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import type { Medication } from './domain/models';
+import { medicationForms } from './domain/medication-barcode';
 import { useLifeCare } from './state/lifecare-store';
 import { Sheet } from './ui/sheet';
 
 const categories = ['От боли и температуры', 'Простуда и кашель', 'Аллергия', 'Желудок и кишечник', 'Сердце и давление', 'Витамины и минералы', 'Без категории'];
-const forms = ['Таблетка', 'Капсула', 'Раствор', 'Капли', 'Сироп', 'Мазь или крем', 'Другая форма'];
 
 export function EditMedicationSheet({ medication, onClose }: { medication: Medication; onClose: () => void }) {
   const { updateMedication } = useLifeCare();
+  const forms = medicationForms(medication.form);
   const [name, setName] = useState(medication.name);
   const [category, setCategory] = useState(medication.category ?? 'Без категории');
   const [form, setForm] = useState(medication.form);

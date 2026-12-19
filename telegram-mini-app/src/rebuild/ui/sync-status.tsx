@@ -8,6 +8,11 @@ export function SyncStatus() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  if (import.meta.env.LIFECARE_SCANNER_LOCAL && sync.status === 'offline') {
+    return <aside className="lc-sync-status" role="status">
+      <div><strong>Проверка сканера</strong><p>Учебная аптечка хранится в этом браузере. Синхронизация отключена.</p></div>
+    </aside>;
+  }
   const title = sync.status === 'conflict' ? 'Нужно сравнить изменения' : sync.status === 'syncing' || sync.status === 'loading' ? 'Синхронизация...' : sync.status === 'error' ? 'Не удалось сохранить копию' : sync.status === 'offline' ? 'Нет связи с сервером' : sync.pending ? 'Есть неотправленные изменения' : 'Синхронизировано';
   return <>
     <aside className={`lc-sync-status lc-sync-status--${sync.status}`} role="status" aria-live="polite">
