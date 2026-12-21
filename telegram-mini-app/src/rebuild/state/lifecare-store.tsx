@@ -9,7 +9,7 @@ type Store = {
   data: LifeCareData;
   isReady: boolean;
   sync: SyncSnapshot;
-  retrySync: () => void;
+  deviceOnly: boolean;
   acceptServerCopy: () => Promise<void>;
   exportLocalCopy: () => void;
   legacyCopies: LifeCareData[];
@@ -28,33 +28,38 @@ type Store = {
 
 const LifeCareContext = createContext<Store | null>(null);
 const deviceScope = import.meta.env.LIFECARE_SCANNER_LOCAL ? 'lifecare-scanner-demo-v1' : 'lifecare-device-only-v1';
+const initialSnapshot = (): SyncSnapshot => ({
+  data: emptyData(), status: 'loading', hydrated: false, remoteLoaded: false, pending: false, error: null, conflicts: [],
+});
 const normalized = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
 
 export function LifeCareProvider({ children }: { children: ReactNode }) {
   const [scope, setScope] = useState(() => telegramSyncIdentity()?.key ?? deviceScope);
-  const [snapshot, setSnapshot] = useState<SyncSnapshot>({ data: emptyData(), status: 'loading', hydrated: false, remoteLoaded: false, pending: false, error: null, conflicts: [] });
+  const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [legacyCopies, setLegacyCopies] = useState<LifeCareData[]>([]);
-  const [actionError, setActionError] = useState<string | null>(null);
   const engine = useRef<ReturnType<typeof createSyncController> | null>(null);
   const identity = telegramSyncIdentity();
   const accountMatches = scope === (identity?.key ?? deviceScope);
   const data = accountMatches ? snapshot.data : emptyData();
   const hasLocalWork = data.cabinets.length > 0 || snapshot.pending;
   const isReady = accountMatches && snapshot.hydrated && (!identity || snapshot.remoteLoaded || hasLocalWork);
-  const syncState = actionError ? { ...snapshot, error: actionError, status: 'error' as const } : snapshot;
 
   useEffect(() => {
     const current = telegramSyncIdentity();
     const controller = createSyncController({ storage: createBrowserSyncStorage(scope), transport: current?.key === scope ? createTelegramSync(current) : null });
     engine.current = controller;
     setSnapshot(controller.getSnapshot());
-    setActionError(null);
     const unsubscribe = controller.subscribe(() => setSnapshot(controller.getSnapshot()));
     const checkAccount = () => {
       const key = telegramSyncIdentity()?.key ?? deviceScope;
-      if (key !== scope) { controller.dispose(); setScope(key); }
+      if (key !== scope) {
+        controller.dispose();
+        setSnapshot(initialSnapshot());
+        setScope(key);
+      }
     };
     window.addEventListener('focus', checkAccount);
+    window.addEventListener('online', checkAccount);
     document.addEventListener('visibilitychange', checkAccount);
     const unbind = bindSyncEvents(controller, { window, document });
     // Открытый экран также получает изменения с другого устройства.
@@ -67,16 +72,15 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
     return () => {
       controller.dispose(); unsubscribe(); unbind(); window.clearInterval(retryTimer);
       window.removeEventListener('focus', checkAccount);
+      window.removeEventListener('online', checkAccount);
       document.removeEventListener('visibilitychange', checkAccount);
     };
   }, [scope]);
 
   const update = useCallback(async (mutator: (current: LifeCareData) => LifeCareData) => {
     if (scope !== (telegramSyncIdentity()?.key ?? deviceScope)) throw new Error('Аккаунт изменился. Откройте приложение заново.');
-    setActionError(null);
     if (!engine.current) throw new Error('Дождитесь загрузки данных.');
-    try { await engine.current.update(mutator); }
-    catch (error) { setActionError(error instanceof Error ? error.message : 'Не удалось сохранить изменения.'); throw error; }
+    await engine.current.update(mutator);
   }, [scope]);
   const download = (value: unknown, filename: string) => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
@@ -86,10 +90,10 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
   const store = useMemo<Store>(() => ({
     data,
     isReady,
-    sync: syncState,
+    sync: snapshot,
+    deviceOnly: scope === deviceScope,
     legacyCopies,
-    retrySync() { setActionError(null); if (!engine.current?.getSnapshot().hydrated) { window.location.reload(); return; } void engine.current.sync(); },
-    async acceptServerCopy() { setActionError(null); await engine.current?.acceptRemote(); },
+    async acceptServerCopy() { await engine.current?.acceptRemote(); },
     exportLocalCopy() { download(engine.current?.getEnvelope(), 'lifecare-copy.json'); },
     exportLegacy(index) { if (legacyCopies[index]) download(legacyCopies[index], 'lifecare-old-copy.json'); },
     async importLegacy(index) {
@@ -166,7 +170,7 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
       });
       return { ok: true };
     },
-  }), [data, isReady, syncState, legacyCopies, update]);
+  }), [data, isReady, snapshot, scope, legacyCopies, update]);
 
   return <LifeCareContext.Provider value={store}>{children}</LifeCareContext.Provider>;
 }

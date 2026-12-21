@@ -23,7 +23,7 @@ export function RebuiltApp() {
 }
 
 function LifeCareShell() {
-  const { isReady, sync, retrySync } = useLifeCare();
+  const { isReady, sync, deviceOnly } = useLifeCare();
   const [tab, setTab] = useState<Tab>('cabinet');
   const [notice, setNotice] = useState<{ text: string; id: number } | null>(null);
   const noticeSequence = useRef(0);
@@ -38,7 +38,19 @@ function LifeCareShell() {
   if (!isReady) {
     const waiting = sync.status === 'loading' || sync.status === 'syncing';
     const cleared = sync.status === 'ready' && !sync.hydrated;
-    return <main className="lc-loading" aria-busy={waiting}>{waiting ? <span /> : null}<h1>{waiting ? 'Загружаем аптечку' : cleared ? 'Локальная копия очищена' : 'Не удалось загрузить аптечку'}</h1><p>{waiting ? 'Проверяем данные вашего аккаунта.' : cleared ? 'Данные в аккаунте сохранены. Их можно загрузить снова.' : sync.error ?? 'Проверьте интернет и повторите попытку. Создавать аптечку заново не нужно.'}</p>{!waiting ? <button className="lc-primary-button" onClick={retrySync}>{cleared ? 'Загрузить снова' : 'Повторить'}</button> : null}</main>;
+    const offline = sync.status === 'offline';
+    return <main className="lc-loading" aria-busy={waiting}>
+      {waiting ? <span /> : null}
+      <h1>{waiting ? 'Загружаем аптечку' : cleared ? 'Локальная копия очищена' : offline ? 'Нет связи с сервером' : 'Не удалось загрузить аптечку'}</h1>
+      <p>{waiting ? 'Проверяем данные вашего аккаунта.'
+        : cleared && deviceOnly ? 'В этом браузере можно создать новую аптечку.'
+        : cleared ? 'Данные в аккаунте сохранены. Их можно загрузить снова.'
+        : offline ? 'На устройстве пока нет копии аптечки. Загрузим ее автоматически, когда связь восстановится.'
+        : sync.error}</p>
+      {!waiting && !sync.hydrated ? <button className="lc-primary-button" onClick={() => window.location.reload()}>
+        {cleared && !deviceOnly ? 'Загрузить снова' : 'Открыть заново'}
+      </button> : null}
+    </main>;
   }
   return <main className="lc-app-shell">
     <div className="lc-app-content">

@@ -163,6 +163,44 @@ test('Изменения без сети сохраняются на диске 
   assert.equal(storage.value!.pending, false);
 });
 
+test('Без привязки к Telegram локальная аптечка не показывает сбой связи', async (t) => {
+  const storage = new MemoryStorage();
+  const controller = createSyncController({ storage, transport: null });
+  t.after(() => controller.dispose());
+  await controller.start();
+  await controller.update(() => withCabinets('local'));
+  await controller.sync();
+  assert.equal(controller.getSnapshot().status, 'local');
+  assert.equal(controller.getSnapshot().error, null);
+  assert.deepEqual(ids(storage.value!.data), ['local']);
+});
+
+test('Повторные попытки не прерывают период без связи до подтверждения записи', async (t) => {
+  const server = new SharedServer(withCabinets('home'));
+  const { controller, network, storage } = device(server, 'phone');
+  t.after(() => controller.dispose());
+  await controller.start();
+  network.online = false;
+  await controller.sync();
+  assert.equal(controller.getSnapshot().status, 'offline');
+  const states: string[] = [];
+  controller.subscribe(() => states.push(controller.getSnapshot().status));
+  await controller.update(() => withCabinets('home', 'new'));
+  await controller.sync();
+  network.online = true;
+  network.beforeSave = async () => { throw new TypeError('Нет ответа'); };
+  await controller.sync();
+  assert.equal(storage.value!.pending, true);
+  assert.deepEqual(ids(server.state!), ['home']);
+  assert.deepEqual(new Set(states), new Set(['offline']));
+  network.beforeSave = null;
+  await controller.sync();
+  assert.equal(controller.getSnapshot().status, 'ready');
+  assert.equal(controller.getSnapshot().error, null);
+  assert.equal(storage.value!.pending, false);
+  assert.deepEqual(ids(server.state!), ['home', 'new']);
+});
+
 test('Два устройства объединяют независимые добавления после конфликта версии сервера', async (t) => {
   const server = new SharedServer(withCabinets('home'));
   const first = device(server, 'first');
@@ -324,6 +362,9 @@ test('Повтор после освобождения места сохраня
   await client.controller.start();
   full = true;
   await assert.rejects(client.controller.update((data) => ({ ...data, cabinets: [...data.cabinets, cabinet('pending')] })));
+  await client.controller.sync();
+  assert.equal(client.controller.getSnapshot().status, 'error');
+  assert.match(client.controller.getSnapshot().error!, /Недостаточно места/);
   assert.equal(client.controller.getSnapshot().pending, true);
   assert.deepEqual(ids(storage.value!.data), ['home']);
   assert.equal(server.saves().length, 0);
@@ -344,7 +385,7 @@ for (const status of [401, 403, 503]) {
     client.network.error = Object.assign(new Error(`HTTP ${status}`), { status });
     await client.controller.sync();
     assert.deepEqual(ids(client.controller.getSnapshot().data), ['home']);
-    assert.notEqual(client.controller.getSnapshot().status, 'ready');
+    assert.equal(client.controller.getSnapshot().status, status === 503 ? 'offline' : 'error');
     assert.ok(client.controller.getSnapshot().error);
     assert.equal(server.saves().length, 0);
   });
@@ -504,8 +545,16 @@ test('Повторное открытие сохраняет конфликт и
   const reopened = device(server, 'reopened', storage);
   t.after(() => reopened.controller.dispose());
   const saves = server.saves().length;
+  reopened.network.online = false;
   await reopened.controller.start();
   assert.equal(reopened.controller.getSnapshot().status, 'conflict');
+  reopened.network.online = true;
+  const before = reopened.controller.getEnvelope();
+  const changes: string[] = [];
+  reopened.controller.subscribe(() => changes.push(reopened.controller.getSnapshot().status));
+  await reopened.controller.sync();
+  assert.deepEqual(changes, []);
+  assert.deepEqual(reopened.controller.getEnvelope(), before);
   assert.equal(reopened.controller.getSnapshot().data.cabinets[0].name, 'Локальная');
   assert.equal(server.state!.cabinets[0].name, 'Серверная');
   assert.equal(server.saves().length, saves);

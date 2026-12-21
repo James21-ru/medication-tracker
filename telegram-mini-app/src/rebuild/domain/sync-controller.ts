@@ -9,7 +9,7 @@ export type SyncEnvelope = {
   backups?: LifeCareData[];
 };
 export type SyncSnapshot = {
-  data: LifeCareData; status: 'loading' | 'ready' | 'syncing' | 'offline' | 'conflict' | 'error';
+  data: LifeCareData; status: 'loading' | 'ready' | 'syncing' | 'local' | 'offline' | 'conflict' | 'error';
   hydrated: boolean; remoteLoaded: boolean; pending: boolean; error: string | null; conflicts: MergeConflict[];
 };
 export type SyncStorage = { load(): Promise<SyncEnvelope | null>; save(value: SyncEnvelope): Promise<void>; clear?(): Promise<void> };
@@ -37,6 +37,8 @@ export function validData(value: unknown): value is LifeCareData {
   return collections.every((key) => Array.isArray((value as LifeCareData)[key]) && (value as LifeCareData)[key].every((row) => row && typeof row.id === 'string'));
 }
 const fresh = (): SyncEnvelope => ({ version: 1, data: emptyData(), base: emptyData(), revision: null, pending: false, sequence: 0 });
+const conflictMessage = 'Записи на двух устройствах различаются. Обе версии сохранены.';
+class LocalSaveError extends Error {}
 
 export function createSyncController({ storage, transport }: { storage: SyncStorage; transport: SyncTransport | null }) {
   let envelope = fresh();
@@ -55,14 +57,17 @@ export function createSyncController({ storage, transport }: { storage: SyncStor
     const value = copy(envelope), token = epoch;
     const task = writes.catch(() => undefined).then(async () => {
       if (token !== epoch) return;
-      await storage.save(value);
+      try { await storage.save(value); }
+      catch (error) {
+        throw new LocalSaveError(error instanceof Error ? error.message : 'Не удалось сохранить данные на устройстве.');
+      }
       if (token === epoch) persistedSequence = value.sequence;
     });
     writes = task;
     return task;
   }
-  function fail(error: unknown, status: SyncSnapshot['status'] = 'offline') {
-    emit({ status, error: error instanceof Error ? error.message : 'Не удалось синхронизировать данные. Повторите попытку.' });
+  function fail(error: unknown, status: 'offline' | 'error' = 'error') {
+    emit({ status, error: error instanceof Error ? error.message : 'Не удалось обновить данные.' });
   }
   async function integrate(remote: RemoteState, token: number): Promise<boolean> {
     if (typeof remote.has_data !== 'boolean' || !Number.isSafeInteger(remote.revision) || remote.revision < 0 || (!remote.has_data && remote.revision !== 0) || (remote.has_data && !validData(remote.state))) throw new Error('Сервер вернул некорректную копию. Локальные данные сохранены.');
@@ -72,22 +77,28 @@ export function createSyncController({ storage, transport }: { storage: SyncStor
     if (merged.conflicts.length) {
       envelope = { ...envelope, conflictRemote: { state: copy(state), revision: remote.revision }, sequence: envelope.sequence + 1 };
       await persist();
-      if (token === epoch && !disposed) emit({ status: 'conflict', remoteLoaded: true, conflicts: merged.conflicts, error: 'Изменения пересекаются. Локальная копия сохранена, отправка остановлена.' });
+      if (token === epoch && !disposed) emit({ status: 'conflict', remoteLoaded: true, conflicts: merged.conflicts, error: conflictMessage });
       return false;
     }
     envelope = { ...envelope, data: merged.data, base: copy(state), revision: remote.revision, pending: !equal(merged.data, state), sequence: envelope.sequence + 1, conflictRemote: undefined };
     await persist();
     if (token !== epoch || disposed) return false;
-    emit({ remoteLoaded: true, conflicts: [], error: null });
+    emit({ remoteLoaded: true, conflicts: [] });
     return true;
   }
   async function runSync(token: number) {
     if (!snapshot.hydrated || disposed || token !== epoch) return;
-    if (!transport) { emit({ status: 'offline', error: 'Синхронизация недоступна. Откройте приложение через Telegram.' }); return; }
+    // До выбора пользователя обе версии должны оставаться доступными для сравнения.
+    if (snapshot.status === 'conflict') return;
     try {
       await writes.catch(() => persist());
       if (disposed || token !== epoch) return;
-      emit({ status: 'syncing', error: null });
+      if (!transport) {
+        if (snapshot.status !== 'local') emit({ status: 'local', error: null });
+        return;
+      }
+      // Фоновая попытка не прерывает отсчет времени без связи. Ждем подтверждения записи.
+      if (snapshot.status === 'loading' || snapshot.status === 'ready') emit({ status: 'syncing' });
       // Перед отправкой читаем сервер, в том числе после потери ответа.
       // Предыдущая запись уже могла успешно сохраниться.
       if (!await integrate(await transport.load(), token)) return;
@@ -95,7 +106,7 @@ export function createSyncController({ storage, transport }: { storage: SyncStor
       while (envelope.pending && token === epoch && !disposed) {
         await writes;
         if (disposed || token !== epoch) return;
-        if (persistedSequence !== envelope.sequence) throw new Error('Изменения еще не сохранены на устройстве.');
+        if (persistedSequence !== envelope.sequence) throw new LocalSaveError('Изменения еще не сохранены на устройстве.');
         const sent = copy(envelope.data), expected = envelope.revision!;
         try {
           const result = await transport.save(sent, expected);
@@ -112,7 +123,12 @@ export function createSyncController({ storage, transport }: { storage: SyncStor
         }
       }
       if (!disposed && token === epoch) emit({ status: 'ready', error: null });
-    } catch (error) { if (!disposed && token === epoch) fail(error); }
+    } catch (error) {
+      if (disposed || token !== epoch) return;
+      const status = (error as { status?: number })?.status;
+      const needsAttention = error instanceof LocalSaveError || status === 401 || status === 403;
+      fail(error, needsAttention ? 'error' : 'offline');
+    }
   }
   function sync(): Promise<void> {
     if (disposed) return Promise.resolve();
@@ -138,26 +154,34 @@ export function createSyncController({ storage, transport }: { storage: SyncStor
           if (saved.version !== 1 || !validData(saved.data) || !validData(saved.base)) throw new Error('Локальная копия повреждена. Она сохранена без изменений.');
           envelope = copy(saved);
           persistedSequence = envelope.sequence;
+          // Обе версии доступны сразу, даже если приложение открыли без сети.
+          const remote = saved.conflictRemote;
+          if (saved.pending && remote && validData(remote.state) && Number.isSafeInteger(remote.revision) && remote.revision >= 0) {
+            const { conflicts } = mergeLifeCareData(saved.base, saved.data, remote.state);
+            if (conflicts.length) {
+              emit({ hydrated: true, status: 'conflict', conflicts, error: conflictMessage });
+              return;
+            }
+          }
         }
         emit({ hydrated: true });
         await sync();
-      } catch (error) { if (!disposed && token === epoch) fail(error, 'error'); }
+      } catch (error) { if (!disposed && token === epoch) fail(error); }
     })();
     return startPromise;
   }
   async function update(mutator: (current: LifeCareData) => LifeCareData) {
     if (disposed || !snapshot.hydrated) throw new Error('Дождитесь загрузки данных.');
     const next = mutator(copy(envelope.data));
-    if (equal(next, envelope.data)) {
-      if (persistedSequence !== envelope.sequence) await persist();
-      if (envelope.pending && snapshot.status !== 'conflict') void sync();
-      return;
+    if (!equal(next, envelope.data)) {
+      envelope = { ...envelope, data: copy(next), pending: true, sequence: envelope.sequence + 1 };
+      emit();
     }
-    envelope = { ...envelope, data: copy(next), pending: true, sequence: envelope.sequence + 1 };
-    emit();
-    try { await persist(); }
-    catch (error) { fail(error, 'error'); throw error; }
-    if (!disposed && snapshot.status !== 'conflict') void sync();
+    if (persistedSequence !== envelope.sequence) {
+      try { await persist(); }
+      catch (error) { fail(error); throw error; }
+    }
+    if (!disposed && envelope.pending && snapshot.status !== 'conflict') void sync();
   }
   async function acceptRemote() {
     if (!envelope.conflictRemote) {

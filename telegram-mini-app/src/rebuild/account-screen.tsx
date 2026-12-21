@@ -5,12 +5,17 @@ import { Sheet } from './ui/sheet';
 import { SheetPresence } from './ui/sheet-presence';
 
 export function AccountScreen() {
-  const { data, exportLocalCopy, legacyCopies } = useLifeCare();
+  const { data, deviceOnly, exportLocalCopy, legacyCopies } = useLifeCare();
   const [resetOpen, setResetOpen] = useState(false);
   const activeSchedules = data.schedules.filter((schedule) => schedule.active).length;
   return <section className="lc-account-screen">
     <div className="lc-section-heading"><div><p>ПРОСТРАНСТВО ПОЛЬЗОВАТЕЛЯ</p><h1>Аккаунт</h1></div></div>
-    <article className="lc-account-hero"><span><Icon name="person" /></span><div><h2>LifeCare в Telegram</h2><p>Аптечки связаны с аккаунтом Telegram. На устройстве хранится копия для работы без сети. Состояние синхронизации показано над экраном.</p></div></article>
+    <article className="lc-account-hero"><span><Icon name="person" /></span><div>
+      <h2>{deviceOnly ? 'На этом устройстве' : 'LifeCare в Telegram'}</h2>
+      <p>{deviceOnly
+        ? 'Аптечки хранятся только в этом браузере.'
+        : 'Аптечки обновляются автоматически на всех устройствах с этим аккаунтом Telegram. Без интернета изменения сохраняются на устройстве.'}</p>
+    </div></article>
     <section className="lc-account-section"><h2>Ваши данные</h2><div className="lc-account-list"><div><span><Icon name="case" /></span><p><strong>{data.cabinets.length}</strong><small>аптечек</small></p></div><div><span><Icon name="pill" /></span><p><strong>{data.medications.length}</strong><small>препаратов</small></p></div><div><span><Icon name="calendar" /></span><p><strong>{activeSchedules}</strong><small>графиков</small></p></div></div></section>
     <section className="lc-account-section"><h2>Напоминания в Telegram</h2><article className="lc-account-info"><span><Icon name="calendar" /></span><div><strong>Подключите бота командой /start</strong><p>В назначенное время придет сообщение с кнопками «Принять» и «Отложить». Если не ответить, бот напомнит еще раз через 20 минут.</p></div></article></section>
     {legacyCopies.length ? <LegacyCopies /> : null}
@@ -34,11 +39,15 @@ function LegacyCopies() {
 }
 
 function ResetDataSheet({ onClose }: { onClose: () => void }) {
-  const { resetData, sync } = useLifeCare();
+  const { resetData, sync, deviceOnly } = useLifeCare();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return <Sheet title="Очистить копию на устройстве" onClose={() => { if (!busy) onClose(); }} footer={<button className="lc-danger-button" disabled={busy} onClick={() => {
     setBusy(true); setError(null);
     void resetData().catch((reason: unknown) => { setError(reason instanceof Error ? reason.message : 'Не удалось очистить копию.'); setBusy(false); });
-  }}>{busy ? 'Очищаем...' : 'Очистить копию'}</button>}><div className="lc-delete-medication"><p className="lc-eyebrow">ВНИМАНИЕ</p><h2>Очистить это устройство?</h2><p>Данные в аккаунте останутся. Их можно загрузить снова. Старые копии прежней версии эта кнопка не удаляет.</p>{sync.pending ? <p className="lc-form-error">Есть неотправленные изменения. Сначала синхронизируйте или скачайте их: при очистке они будут удалены с устройства.</p> : null}{error ? <p className="lc-form-error" role="alert">{error}</p> : null}</div></Sheet>;
+  }}>{busy ? 'Очищаем...' : 'Очистить копию'}</button>}><div className="lc-delete-medication"><p className="lc-eyebrow">ВНИМАНИЕ</p><h2>Очистить это устройство?</h2>
+    <p>{deviceOnly ? 'Аптечки хранятся только в этом браузере. Перед очисткой скачайте копию данных.'
+      : 'Данные в аккаунте останутся. Их можно загрузить снова. Старые копии прежней версии эта кнопка не удаляет.'}</p>
+    {!deviceOnly && sync.pending ? <p className="lc-form-error">Часть изменений есть только на этом устройстве. Перед очисткой дождитесь отправки или скачайте копию.</p> : null}
+    {error ? <p className="lc-form-error" role="alert">{error}</p> : null}</div></Sheet>;
 }
