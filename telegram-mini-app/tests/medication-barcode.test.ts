@@ -16,16 +16,18 @@ const medication = {
 };
 const found: MedicationScan = { gtin, result: { status: 'found', medication }, autofill: true };
 
-test('Тестовая сборка загружает только часть справочника без передачи кода или серии', async (t) => {
-  const data = JSON.stringify({ version: 1, part: 9, items: { [gtin]: medication } });
-  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(gzipSync(data)));
-  const { signal } = new AbortController();
-  assert.deepEqual(await lookupMedication(base, gtin, signal, './catalog'), found.result);
-  assert.equal(fetch.mock.callCount(), 1);
-  assert.deepEqual(fetch.mock.calls[0].arguments, ['./catalog/9.json.gz', {
-    signal, credentials: 'omit', cache: 'no-cache', redirect: 'error', referrerPolicy: 'no-referrer',
-  }]);
-});
+for (const directory of ['./catalog', '/medication-tracker/catalog']) {
+  test(`Поиск в ${directory} загружает одну часть без передачи кода или серии`, async (t) => {
+    const data = JSON.stringify({ version: 1, part: 9, items: { [gtin]: medication } });
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(gzipSync(data)));
+    const { signal } = new AbortController();
+    assert.deepEqual(await lookupMedication(base, gtin, signal, directory), found.result);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual(fetch.mock.calls[0].arguments, [`${directory}/9.json.gz`, {
+      signal, credentials: 'omit', cache: 'no-cache', redirect: 'error', referrerPolicy: 'no-referrer',
+    }]);
+  });
+}
 
 test('Пустой результат отличается от поврежденного или неподходящего файла', async (t) => {
   const data = [

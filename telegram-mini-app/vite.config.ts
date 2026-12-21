@@ -6,9 +6,11 @@ import react from '@vitejs/plugin-react';
 const cacheVersion = process.env.MINI_APP_VERSION ?? 'local';
 const localScanner = process.env.LIFECARE_SCANNER_LOCAL === '1';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const catalogDev = mode === 'catalog-dev';
   const isolated = localScanner || catalogDev;
+  // И Telegram, и автономная сборка ищут упаковки на том же сайте.
+  const bundledCatalog = command === 'build' && !localScanner;
   if (localScanner && catalogDev) throw new Error('Выберите один режим проверки сканера.');
   return {
     base: catalogDev ? './' : localScanner ? '/' : process.env.MINI_APP_BASE ?? '/',
@@ -16,7 +18,7 @@ export default defineConfig(({ mode }) => {
     envPrefix: catalogDev ? [] : localScanner ? 'VITE_CATALOG_API_BASE_URL' : undefined,
     define: {
       'import.meta.env.LIFECARE_SCANNER_LOCAL': JSON.stringify(isolated),
-      'import.meta.env.LIFECARE_CATALOG_DEV': JSON.stringify(catalogDev),
+      'import.meta.env.LIFECARE_BUNDLED_CATALOG': JSON.stringify(bundledCatalog),
     },
     server: localScanner ? {
       host: '127.0.0.1',
@@ -35,9 +37,8 @@ export default defineConfig(({ mode }) => {
     } : undefined,
     plugins: [
       react(),
-      catalogDev && {
-        name: 'catalog-dev',
-        apply: 'build',
+      bundledCatalog && {
+        name: 'package-catalog',
         generateBundle() {
           let date: string | undefined;
           for (let part = 0; part < 10; part++) {

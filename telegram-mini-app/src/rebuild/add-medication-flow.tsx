@@ -64,7 +64,7 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
     let active = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 4_000);
-    const catalog = import.meta.env.LIFECARE_CATALOG_DEV ? './catalog' : undefined;
+    const catalog = import.meta.env.LIFECARE_BUNDLED_CATALOG ? `${import.meta.env.BASE_URL}catalog` : undefined;
     void lookupMedication(import.meta.env.VITE_CATALOG_API_BASE_URL, pending, controller.signal, catalog).then((result) => {
       if (active) setScan((current) => current?.gtin === pending ? { ...current, result } : current);
     });
