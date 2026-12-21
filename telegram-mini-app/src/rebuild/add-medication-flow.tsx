@@ -5,6 +5,7 @@ import {
   type MedicationDraft, type MedicationScan,
 } from './domain/medication-barcode';
 import { BarcodeScanner } from './barcode-scanner';
+import { requestCamera, stopCamera } from './scanner-camera';
 import { expiryDateToIso, formatExpiryDate } from './date-input';
 import { useLifeCare } from './state/lifecare-store';
 import { Icon } from './ui/icons';
@@ -54,7 +55,12 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
   const needsChoice = scan?.result.status === 'found' && !scan.autofill;
   const forms = medicationForms(scan?.result.status === 'found' ? scan.result.medication.form?.trim() ?? '' : draft.form);
   const [error, setError] = useState('');
-  const [scannerOpen, setScannerOpen] = useState(false);
+  const [camera, setCamera] = useState<ReturnType<typeof requestCamera> | null>(null);
+  // Запрашиваем камеру при нажатии, до загрузки распознавателя.
+  const startScanner = () => setCamera(requestCamera());
+  useEffect(() => {
+    if (camera) return () => { void camera.then(stopCamera); };
+  }, [camera]);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const savingRef = useRef(false);
@@ -78,7 +84,7 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
     setReplacement(null);
   };
   const detect = (gtin: string) => {
-    setScannerOpen(false);
+    setCamera(null);
     setError('');
     if (scan?.gtin !== gtin && hasPackageEdits(manual)) {
       setReplacement(gtin);
@@ -139,7 +145,7 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
       <label className="lc-field lc-field--name">
         <input disabled={saving || submitted} aria-label="Название препарата" value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Например, Ибупрофен" />
       </label>
-      <button className="lc-scan-button" onClick={() => setScannerOpen(true)}>
+      <button className="lc-scan-button" onClick={startScanner}>
         <Icon name="barcode" />{scan ? 'Сканировать снова' : 'Сканировать штрихкод'}
       </button>
       {scan && <ScanResult scan={scan} clear={() => { setScan(null); setError(''); }} apply={() => {
@@ -189,5 +195,5 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
       {error ? <p className="lc-form-error" role="alert">{error}</p> : null}
     </section> : null}
     {step === 3 ? <div className="lc-success"><div><Icon name="check" /></div><h3>{draft.name}</h3><p>{draft.form}{draft.packageDose ? ` · ${draft.packageDose}` : ''}</p><strong>Препарат добавлен в «{cabinet.name}»</strong><button className="lc-text-button" onClick={onClose}>Настроить прием позже</button></div> : null}
-  </Sheet><SheetPresence>{scannerOpen ? <BarcodeScanner onClose={() => setScannerOpen(false)} onDetected={detect} /> : null}</SheetPresence></>;
+  </Sheet><SheetPresence>{camera ? <BarcodeScanner camera={camera} retry={startScanner} onClose={() => setCamera(null)} onDetected={detect} /> : null}</SheetPresence></>;
 }

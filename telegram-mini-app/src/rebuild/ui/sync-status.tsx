@@ -13,7 +13,7 @@ export function SyncStatus() {
       <div><strong>Проверка сканера</strong><p>Учебная аптечка хранится в этом браузере. Синхронизация отключена.</p></div>
     </aside>;
   }
-  const title = sync.status === 'conflict' ? 'Нужно сравнить изменения' : sync.status === 'syncing' || sync.status === 'loading' ? 'Синхронизация...' : sync.status === 'error' ? 'Не удалось сохранить копию' : sync.status === 'offline' ? 'Нет связи с сервером' : sync.pending ? 'Есть неотправленные изменения' : 'Синхронизировано';
+  const title = sync.status === 'conflict' ? 'Нужно сравнить изменения' : sync.status === 'syncing' || sync.status === 'loading' ? 'Синхронизация...' : sync.status === 'error' ? 'Не удалось сохранить копию' : sync.status === 'offline' ? 'Синхронизация приостановлена' : sync.pending ? 'Есть неотправленные изменения' : 'Синхронизировано';
   return <>
     <aside className={`lc-sync-status lc-sync-status--${sync.status}`} role="status" aria-live="polite">
       <div><strong>{title}</strong>{sync.error ? <p>{sync.error}</p> : sync.pending ? <p>Изменения сохранены на устройстве и ожидают отправки.</p> : null}</div>

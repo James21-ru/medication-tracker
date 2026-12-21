@@ -120,3 +120,13 @@
   .lc-sync-status > div { flex: 1 1 160px; }
   .lc-sync-status > button { margin-left: auto; }
 }
+
+.lc-scanner__camera[hidden] { display: none; }
+.lc-scanner__camera { margin-top: 14px; }
+.lc-scanner__camera video { height: clamp(210px, 32dvh, 300px); }
+.lc-scanner__notice { margin-top: 12px; padding: 14px; border-radius: 16px; background: #eaf4ff; color: #224669; }
+.lc-scanner__notice p { margin: 0; font-size: 15px; line-height: 1.4; }
+.lc-scanner .lc-secondary-button, .lc-scanner .lc-primary-button { margin-top: 12px; }
+.lc-scanner > p { margin-top: 10px; }
+.lc-scanner .lc-field { margin-top: 18px; }
+.lc-scanner > .lc-form-error { color: #a12623; }
