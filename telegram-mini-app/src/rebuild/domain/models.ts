@@ -1,3 +1,5 @@
+import { normalizeDispensing, sameIdentity, type Dispensing } from './dispensing.ts';
+
 export type Cabinet = {
   id: string;
   name: string;
@@ -12,8 +14,30 @@ export type Medication = {
   form: string;
   packageDose: string | null;
   barcode: string | null;
+  dispensing?: Dispensing | null;
   createdAt: string;
 };
+
+export type MedicationPatch = Pick<Medication, 'name' | 'category' | 'form' | 'packageDose' | 'dispensing'> & {
+  catalogUnknown?: boolean;
+};
+
+export function editedMedication(item: Medication, patch: MedicationPatch): Medication {
+  const same = sameIdentity(item, patch);
+  const previous = normalizeDispensing(item.dispensing);
+  const selected = normalizeDispensing(patch.dispensing);
+  // После смены препарата допустима только заново выбранная ручная пометка.
+  let dispensing = selected;
+  if (!same) dispensing = selected?.source === 'manual' ? selected : null;
+  else if (patch.dispensing === undefined) dispensing = previous;
+  else if (previous?.source === 'grls' && !patch.catalogUnknown
+    && (selected?.source !== 'grls' || selected.asOf < previous.asOf)) dispensing = previous;
+  return {
+    ...item, name: patch.name.trim(), category: patch.category, form: patch.form, packageDose: patch.packageDose,
+    barcode: same ? item.barcode : null,
+    ...(item.dispensing !== undefined || dispensing ? { dispensing } : {}),
+  };
+}
 
 export type MedicationPackage = {
   id: string;
@@ -71,6 +95,7 @@ export type AddMedicationInput = {
   form: string;
   packageDose: string | null;
   barcode: string | null;
+  dispensing?: Dispensing | null;
   quantity: number;
   unit: string;
   expiresOn: string | null;
@@ -113,7 +138,13 @@ export function normalizeLifeCareData(value: unknown): LifeCareData {
   const cabinetIds = new Set(cabinets.map((item) => item.id));
   const medications = list('medications').flatMap((item): Medication[] => {
     const row = object(item); const id = text(row?.id); const cabinetId = text(row?.cabinetId); const name = text(row?.name).trim(); const form = text(row?.form).trim();
-    return id && cabinetIds.has(cabinetId) && name && form ? [{ id, cabinetId, name, form, category: typeof row?.category === 'string' ? row.category : null, packageDose: typeof row?.packageDose === 'string' ? row.packageDose : null, barcode: typeof row?.barcode === 'string' ? row.barcode : null, createdAt: text(row?.createdAt, new Date(0).toISOString()) }] : [];
+    return id && cabinetIds.has(cabinetId) && name && form ? [{
+      id, cabinetId, name, form, category: typeof row?.category === 'string' ? row.category : null,
+      packageDose: typeof row?.packageDose === 'string' ? row.packageDose : null,
+      barcode: typeof row?.barcode === 'string' ? row.barcode : null,
+      ...(row?.dispensing !== undefined ? { dispensing: normalizeDispensing(row.dispensing) } : {}),
+      createdAt: text(row?.createdAt, new Date(0).toISOString()),
+    }] : [];
   });
   const medicationIds = new Set(medications.map((item) => item.id));
   const packages = list('packages').flatMap((item): MedicationPackage[] => {

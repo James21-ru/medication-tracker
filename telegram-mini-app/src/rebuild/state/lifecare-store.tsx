@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { emptyData, makeId, type AddMedicationInput, type Cabinet, type CreateScheduleInput, type DoseRecord, type DoseStatus, type LifeCareData, type Medication, type MedicationPackage, type MedicationSchedule } from '../domain/models';
+import { editedMedication, emptyData, makeId, type AddMedicationInput, type Cabinet, type CreateScheduleInput, type DoseRecord, type DoseStatus, type LifeCareData, type Medication, type MedicationPackage, type MedicationPatch, type MedicationSchedule } from '../domain/models';
+import { normalizeDispensing } from '../domain/dispensing';
 import { createBrowserSyncStorage, readLegacyData } from '../domain/storage';
 import { createTelegramSync, telegramSyncIdentity } from '../telegram-sync';
 import { bindSyncEvents, createSyncController, type SyncSnapshot } from '../domain/sync-controller';
@@ -18,7 +19,7 @@ type Store = {
   createCabinet: (name: string) => Promise<{ cabinet?: Cabinet; existing?: Cabinet; error?: string }>;
   addMedication: (input: AddMedicationInput, operationId?: string) => Promise<Medication>;
   addPackage: (input: Omit<MedicationPackage, 'id' | 'createdAt'>, operationId?: string) => Promise<void>;
-  updateMedication: (medicationId: string, patch: Pick<Medication, 'name' | 'category' | 'form' | 'packageDose'>) => Promise<void>;
+  updateMedication: (medicationId: string, patch: MedicationPatch) => Promise<void>;
   deleteMedication: (medicationId: string) => Promise<void>;
   resetData: () => Promise<void>;
   saveSchedule: (input: CreateScheduleInput, scheduleId?: string) => Promise<MedicationSchedule>;
@@ -40,7 +41,16 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
   const engine = useRef<ReturnType<typeof createSyncController> | null>(null);
   const identity = telegramSyncIdentity();
   const accountMatches = scope === (identity?.key ?? deviceScope);
-  const data = accountMatches ? snapshot.data : emptyData();
+  const data = useMemo(() => {
+    if (!accountMatches) return emptyData();
+    // Копии из синхронизации проверяем для отображения, не меняя исходные версии.
+    const medications = snapshot.data.medications.map((item) => {
+      if (item.dispensing == null) return item;
+      const dispensing = normalizeDispensing(item.dispensing);
+      return equal(dispensing, item.dispensing) ? item : { ...item, dispensing };
+    });
+    return { ...snapshot.data, medications };
+  }, [accountMatches, snapshot.data]);
   const hasLocalWork = data.cabinets.length > 0 || snapshot.pending;
   const isReady = accountMatches && snapshot.hydrated && (!identity || snapshot.remoteLoaded || hasLocalWork);
 
@@ -90,7 +100,7 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
   const store = useMemo<Store>(() => ({
     data,
     isReady,
-    sync: snapshot,
+    sync: { ...snapshot, data },
     deviceOnly: scope === deviceScope,
     legacyCopies,
     async acceptServerCopy() { await engine.current?.acceptRemote(); },
@@ -118,7 +128,11 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
     async addMedication(input, operationId = makeId('medication')) {
       const existing = engine.current!.getSnapshot().data.medications.find((item) => item.id === operationId);
       if (existing) { await update((current) => current); return existing; }
-      const medication: Medication = { id: operationId, cabinetId: input.cabinetId, name: input.name.trim(), category: input.category, form: input.form, packageDose: input.packageDose, barcode: input.barcode, createdAt: new Date().toISOString() };
+      const medication: Medication = {
+        id: operationId, cabinetId: input.cabinetId, name: input.name.trim(), category: input.category,
+        form: input.form, packageDose: input.packageDose, barcode: input.barcode,
+        dispensing: normalizeDispensing(input.dispensing), createdAt: new Date().toISOString(),
+      };
       await update((current) => ({
         ...current,
         medications: [...current.medications, medication],
@@ -130,7 +144,10 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
       await update((current) => current.packages.some((item) => item.id === operationId) ? current : ({ ...current, packages: [...current.packages, { ...input, id: operationId, createdAt: new Date().toISOString() }] }));
     },
     async updateMedication(medicationId, patch) {
-      await update((current) => ({ ...current, medications: current.medications.map((item) => item.id === medicationId ? { ...item, ...patch, name: patch.name.trim() } : item) }));
+      await update((current) => ({
+        ...current,
+        medications: current.medications.map((item) => item.id === medicationId ? editedMedication(item, patch) : item),
+      }));
     },
     async deleteMedication(medicationId) {
       await update((current) => ({ ...current, medications: current.medications.filter((item) => item.id !== medicationId), packages: current.packages.filter((item) => item.medicationId !== medicationId), schedules: current.schedules.filter((item) => item.medicationId !== medicationId), doseRecords: current.doseRecords.filter((item) => item.medicationId !== medicationId) }));

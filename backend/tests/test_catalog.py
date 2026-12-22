@@ -14,7 +14,7 @@ from app.export_catalog import export_catalog
 ENDPOINT = "/api/v1/catalog/barcode/"
 LOCAL = "http://127.0.0.1:8001"
 GTIN = "02000000000015"
-MEDICINE = {
+PACKAGE = {
     "name": "Учебный препарат",
     "form": "таблетки",
     "dosage": "10 мг",
@@ -22,6 +22,7 @@ MEDICINE = {
     "manufacturer": None,
     "registration_number": "ТЕСТ-1",
 }
+MEDICINE = dict(PACKAGE, dispensing="unknown")
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         db.execute("INSERT INTO mdlp_packages(gtin) VALUES (?)", (GTIN,))
         db.execute(
             "INSERT INTO packages VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (GTIN, *MEDICINE.values()),
+            (GTIN, *PACKAGE.values()),
         )
         db.commit()
     monkeypatch.setenv("MEDICINE_CATALOG_PATH", str(path))
@@ -106,6 +107,56 @@ def test_full_package_amount(client: TestClient, catalog: Path):
         db.commit()
     result = client.get(ENDPOINT + GTIN).json()["matches"]
     assert result == [dict(MEDICINE, package_quantity=10, package_unit="шт.")]
+
+
+@pytest.mark.parametrize(
+    ("status", "as_of", "expected"),
+    [
+        ("rx", "2024-02-29", "rx"),
+        ("otc", "2025-03-20", "otc"),
+        ("restricted", "2025-12-01", "restricted"),
+        ("unknown", "2025-03-20", "unknown"),
+        ("invalid", "2025-03-20", "unknown"),
+        (None, "2025-03-20", "unknown"),
+        ("otc", None, "unknown"),
+        ("rx", "2025-02-29", "unknown"),
+        ("rx", "20250320", "unknown"),
+        ("rx", "2025-W01-1", "unknown"),
+        ("otc", "9999-12-31", "unknown"),
+        ("restricted", 123, "unknown"),
+    ],
+)
+def test_dispensing_api_and_export(
+    client: TestClient, catalog: Path, tmp_path: Path, status, as_of, expected
+):
+    with closing(sqlite3.connect(catalog)) as db:
+        db.executescript(
+            """ALTER TABLE packages ADD COLUMN dispensing;
+               ALTER TABLE packages ADD COLUMN dispensing_as_of;"""
+        )
+        db.execute(
+            "UPDATE packages SET dispensing=?, dispensing_as_of=?", (status, as_of)
+        )
+        db.commit()
+    before = catalog.read_bytes()
+    card = dict(PACKAGE, dispensing=expected)
+    if expected != "unknown":
+        card["dispensing_as_of"] = as_of
+    result = client.get(ENDPOINT + GTIN)
+    assert result.status_code == 200
+    assert result.json()["matches"] == [card]
+    out = tmp_path / "out"
+    export_catalog(catalog, out)
+    part = json.loads(gzip.decompress((out / f"{GTIN[-2]}.json.gz").read_bytes()))
+    assert part["items"] == {GTIN: card}
+    assert catalog.read_bytes() == before
+
+
+def test_dispensing_without_date_column(client: TestClient, catalog: Path):
+    with closing(sqlite3.connect(catalog)) as db:
+        db.execute("ALTER TABLE packages ADD COLUMN dispensing TEXT DEFAULT 'otc'")
+        db.commit()
+    assert client.get(ENDPOINT + GTIN).json()["matches"] == [MEDICINE]
 
 
 @pytest.mark.parametrize("code", ["12345670", "111223344557", "14600000000005"])

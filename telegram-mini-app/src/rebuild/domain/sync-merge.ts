@@ -1,4 +1,5 @@
-import type { LifeCareData } from './models.ts';
+import type { LifeCareData, Medication } from './models.ts';
+import { normalizeDispensing, sameIdentity } from './dispensing.ts';
 
 export type MergeConflict = { collection: string; id: string; field: string; reason: string };
 export const collections = ['cabinets', 'medications', 'packages', 'schedules', 'doseRecords'] as const;
@@ -40,6 +41,7 @@ export function mergeLifeCareData(base: LifeCareData, local: LifeCareData, remot
         continue;
       }
       const merged: Row = { id };
+      const conflictsBefore = conflicts.length;
       for (const field of new Set([...Object.keys(before), ...Object.keys(left), ...Object.keys(right)])) {
         if (equal(left[field], right[field])) merged[field] = copy(left[field]);
         else if (equal(left[field], before[field])) merged[field] = copy(right[field]);
@@ -49,6 +51,18 @@ export function mergeLifeCareData(base: LifeCareData, local: LifeCareData, remot
         } else {
           conflict(collection, id, field, 'Одно поле изменено на двух устройствах.');
           merged[field] = copy(left[field]);
+        }
+      }
+      if (collection === 'medications' && normalizeDispensing(merged.dispensing)) {
+        // Пометка и идентифицирующие поля должны быть из одной версии карточки.
+        const matches = [left, right].some((row) => equal(row.dispensing, merged.dispensing)
+          && row.barcode === merged.barcode && sameIdentity(row as Medication, merged as Medication));
+        if (!matches) {
+          if (conflicts.length === conflictsBefore) {
+            conflict(collection, id, 'dispensing', 'Статус отпуска и данные препарата изменены на разных устройствах.');
+          }
+          result.push(copy(left));
+          continue;
         }
       }
       result.push(merged);

@@ -67,6 +67,31 @@ test('Два независимых устройства согласуют ап
       assert.equal(row.revision, 1);
     });
 
+    await t.test('Второе устройство получает источник и дату условий отпуска', async () => {
+      await phone.controller.update((data) => ({
+        ...data,
+        medications: [
+          {
+            id: 'rx', cabinetId: 'Учебная', name: 'Пример А', form: 'Таблетка', packageDose: '10 мг',
+            barcode: '10012345678902', category: null, createdAt: data.cabinets[0].createdAt,
+            dispensing: { source: 'grls', status: 'rx', asOf: '2025-01-01' },
+          },
+          {
+            id: 'manual', cabinetId: 'Учебная', name: 'Пример Б', form: 'Капли', packageDose: null,
+            barcode: null, category: null, createdAt: data.cabinets[0].createdAt,
+            dispensing: { source: 'manual', status: 'otc' },
+          },
+        ],
+      }));
+      await phone.controller.sync();
+      await laptop.controller.sync();
+      const medications = laptop.controller.getSnapshot().data.medications;
+      assert.deepEqual(medications.find((item) => item.id === 'rx')?.dispensing,
+        { source: 'grls', status: 'rx', asOf: '2025-01-01' });
+      assert.deepEqual(medications.find((item) => item.id === 'manual')?.dispensing,
+        { source: 'manual', status: 'otc' });
+    });
+
     await t.test('Конкурирующие записи вызывают конфликт и сохраняют оба независимых добавления', async () => {
       let entered!: () => void;
       let release!: () => void;

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 import {
-  hasPackageEdits, lookupMedication, manualStock, medicationDraft, medicationForms, packageSize, readGtin,
+  createCabinetCatalog, hasPackageEdits, lookupMedication, manualStock, medicationDraft, medicationForms, packageSize, readGtin,
   type CatalogMedication, type MedicationScan,
 } from '../src/rebuild/domain/medication-barcode.ts';
 
@@ -16,6 +16,66 @@ const medication = {
 };
 const found: MedicationScan = { gtin, result: { status: 'found', medication }, autofill: true };
 
+test('Для нескольких кодов из одной части аптечка читает ее один раз и хранит только запрошенные карточки', async (t) => {
+  const second = '00000000000192';
+  const data = JSON.stringify({ version: 1, part: 9, items: {
+    [gtin]: medication, [second]: { ...medication, name: 'Второй' }, other: medication,
+  } });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(gzipSync(data)));
+  const lookup = createCabinetCatalog('/medication-tracker/catalog');
+  const { signal } = new AbortController();
+  const cards = await lookup([gtin, second, gtin, 'не код'], signal);
+  assert.equal(cards.size, 2);
+  assert.deepEqual(cards.get(gtin), medication);
+  assert.equal(cards.get(second)?.name, 'Второй');
+  assert.deepEqual(await lookup([second, gtin], signal), cards);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[0], '/medication-tracker/catalog/9.json.gz');
+  assert.equal(fetch.mock.calls[0].arguments[1]?.mode, 'same-origin');
+});
+
+test('Для старых GTIN разрешены только локальные части, без внешних адресов и обращений к API', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Лишний запрос'); });
+  for (const path of ['', '/api', 'https://example.invalid/catalog', '//example.invalid/catalog', 'data:catalog']) {
+    assert.equal((await createCabinetCatalog(path)([gtin], new AbortController().signal)).size, 0);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('Части загружаются максимум по две, недоступная часть не мешает другим и доступна для повтора', async (t) => {
+  const codes = ['00000000000116', '00000000000123', '00000000000130', '00000000000147'];
+  let active = 0, peak = 0, offline = true;
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string) => {
+    peak = Math.max(peak, ++active);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    active--;
+    const part = Number(url.match(/(\d)\.json\.gz$/)?.[1]);
+    if (offline && part === 2) throw new TypeError('Нет сети');
+    return Response.json({ version: 1, part, items: { [codes[part - 1]]: medication } });
+  });
+  const lookup = createCabinetCatalog('./catalog');
+  const { signal } = new AbortController();
+  const partial = await lookup(codes, signal);
+  assert.equal(peak, 2);
+  assert.equal(partial.size, 3);
+  assert.equal(partial.has(codes[1]), false);
+  offline = false;
+  assert.equal((await lookup(codes, signal)).size, 4);
+  assert.equal(fetch.mock.callCount(), 5);
+});
+
+test('При закрытии аптечки отменяются активные загрузки и оставшаяся очередь', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', (_url: string, options: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    options.signal?.addEventListener('abort', () => reject(new Error('Отменено')));
+  }));
+  const controller = new AbortController();
+  const pending = createCabinetCatalog('./catalog')([gtin, '00000000000116', '00000000000123'], controller.signal);
+  assert.equal(fetch.mock.callCount(), 2);
+  controller.abort();
+  assert.equal((await pending).size, 0);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 for (const directory of ['./catalog', '/medication-tracker/catalog']) {
   test(`Поиск в ${directory} загружает одну часть без передачи кода или серии`, async (t) => {
     const data = JSON.stringify({ version: 1, part: 9, items: { [gtin]: medication } });
@@ -24,7 +84,7 @@ for (const directory of ['./catalog', '/medication-tracker/catalog']) {
     assert.deepEqual(await lookupMedication(base, gtin, signal, directory), found.result);
     assert.equal(fetch.mock.callCount(), 1);
     assert.deepEqual(fetch.mock.calls[0].arguments, [`${directory}/9.json.gz`, {
-      signal, credentials: 'omit', cache: 'no-cache', redirect: 'error', referrerPolicy: 'no-referrer',
+      signal, mode: 'same-origin', credentials: 'omit', cache: 'no-cache', redirect: 'error', referrerPolicy: 'no-referrer',
     }]);
   });
 }

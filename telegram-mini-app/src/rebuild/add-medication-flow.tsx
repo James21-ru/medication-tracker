@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Cabinet, Medication } from './domain/models';
+import { dispensingFromCatalog, matchesIdentity, sameIdentity, type Dispensing } from './domain/dispensing';
 import {
   hasPackageEdits, lookupMedication, manualStock, medicationDraft, medicationForms, packageSize,
   type MedicationDraft, type MedicationScan,
@@ -8,6 +9,7 @@ import { BarcodeScanner } from './barcode-scanner';
 import { requestCamera, stopCamera } from './scanner-camera';
 import { expiryDateToIso, formatExpiryDate } from './date-input';
 import { useLifeCare } from './state/lifecare-store';
+import { DispensingDetails, DispensingField } from './ui/dispensing';
 import { Icon } from './ui/icons';
 import { Sheet } from './ui/sheet';
 import { SheetPresence } from './ui/sheet-presence';
@@ -21,7 +23,7 @@ const messages = {
   ambiguous: 'Коду соответствует несколько препаратов. Заполните карточку вручную.',
 };
 
-function ScanResult({ scan, apply, clear }: { scan: MedicationScan; apply: () => void; clear: () => void }) {
+function ScanResult({ scan, mismatch, apply, clear }: { scan: MedicationScan; mismatch: boolean; apply: () => void; clear: () => void }) {
   const { result } = scan;
   const size = packageSize(scan);
   return <div className="lc-barcode-value" role="status">
@@ -29,13 +31,14 @@ function ScanResult({ scan, apply, clear }: { scan: MedicationScan; apply: () =>
     {result.status === 'found' ? <>
       <strong>{result.medication.package || result.medication.name}</strong>
       {size && <span>В полной упаковке <b>{size.quantity.replace('.', ',')} {size.unit}</b></span>}
+      <DispensingDetails value={dispensingFromCatalog(result.medication)} />
       {result.medication.form && <span>{result.medication.form.toLocaleLowerCase('ru-RU')}</span>}
       {!result.medication.package && result.medication.dosage && <span>{result.medication.dosage}</span>}
       {result.medication.manufacturer && <span>{result.medication.manufacturer}</span>}
       {result.medication.registration_number && <span>РУ {result.medication.registration_number}</span>}
       <span>Сверьте данные с упаковкой.</span>
-      {!scan.autofill && <>
-        <span>Чтобы оставить введенные данные, уберите код.</span>
+      {(!scan.autofill || mismatch) && <>
+        {!scan.autofill && <span>Чтобы оставить введенные данные, уберите код.</span>}
         <button className="lc-scan-button" onClick={apply}>Использовать данные упаковки</button>
       </>}
     </> : <span>{messages[result.status]}</span>}
@@ -47,10 +50,17 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
   const { addMedication } = useLifeCare();
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [manual, setManual] = useState<Partial<MedicationDraft>>({});
+  const [note, setNote] = useState<Dispensing | null>(null);
   const [scan, setScan] = useState<MedicationScan | null>(null);
   const [replacement, setReplacement] = useState<string | null>(null);
-  const draft = medicationDraft(scan, manual);
-  const size = scan?.autofill ? packageSize(scan) : null;
+  const card = scan?.autofill && scan.result.status === 'found' ? scan.result.medication : null;
+  const entered = medicationDraft(scan, manual);
+  const mismatch = !!card && !matchesIdentity(card, entered);
+  const linked = mismatch ? null : scan;
+  const dispensing = (card && !mismatch ? dispensingFromCatalog(card) : null) ?? note;
+  // При смене препарата сохраняем ручной остаток, но убираем подсказки от старой упаковки.
+  const draft = mismatch ? { ...entered, quantity: manual.quantity ?? '', unit: manual.unit ?? 'шт.' } : entered;
+  const size = linked?.autofill ? packageSize(linked) : null;
   const pending = scan?.result.status === 'loading' ? scan.gtin : null;
   const needsChoice = scan?.result.status === 'found' && !scan.autofill;
   const forms = medicationForms(scan?.result.status === 'found' ? scan.result.medication.form?.trim() ?? '' : draft.form);
@@ -79,6 +89,7 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
 
   const search = (gtin: string, edits: Partial<MedicationDraft>) => {
     const autofill = !edits.name?.trim() && !edits.form && !edits.packageDose?.trim();
+    setNote(null);
     setManual(autofill ? manualStock(edits) : edits);
     setScan({ gtin, result: { status: 'loading' }, autofill });
     setReplacement(null);
@@ -93,6 +104,7 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
     search(gtin, manual);
   };
   const update = (patch: Partial<MedicationDraft>) => {
+    if (!sameIdentity(draft, { ...draft, ...patch })) setNote(null);
     setManual((current) => ({ ...current, ...patch }));
     if (pending) setScan((current) => current && { ...current, autofill: false });
     setError('');
@@ -116,7 +128,8 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
     try {
       const medication = await addMedication({
         cabinetId: cabinet.id, name: draft.name.trim(), category: null, form: draft.form,
-        packageDose: draft.packageDose.trim() || null, barcode: scan && scan.result.status !== 'invalid' ? scan.gtin : null,
+        packageDose: draft.packageDose.trim() || null, dispensing,
+        barcode: linked && linked.result.status !== 'invalid' ? linked.gtin : null,
         quantity: Number(draft.quantity), unit: draft.unit, expiresOn: draft.expiresOn ? expiryDateToIso(draft.expiresOn) : null,
       }, operationId);
       if (onAdded) { onAdded(medication); return; }
@@ -124,6 +137,9 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
     } catch (reason) { setError(`${reason instanceof Error ? reason.message : 'Не удалось сохранить препарат.'} Повтор сохранит те же данные.`); }
     finally { savingRef.current = false; setSaving(false); }
   };
+  const codeWarning = mismatch && <div className="lc-dispensing-change" role="status">
+    Данные отличаются от справочника. Препарат сохранится без привязки к штрихкоду.
+  </div>;
   const footer = replacement ? <div className="lc-flow-actions">
     <button className="lc-secondary-button" onClick={() => setReplacement(null)}>Отмена</button>
     <button className="lc-primary-button" onClick={() => search(replacement, {})}>Сменить упаковку</button>
@@ -148,7 +164,9 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
       <button className="lc-scan-button" onClick={startScanner}>
         <Icon name="barcode" />{scan ? 'Сканировать снова' : 'Сканировать штрихкод'}
       </button>
-      {scan && <ScanResult scan={scan} clear={() => { setScan(null); setError(''); }} apply={() => {
+      {codeWarning}
+      {scan && <ScanResult scan={scan} mismatch={mismatch} clear={() => { setNote(null); setScan(null); setError(''); }} apply={() => {
+        setNote(null);
         setManual(manualStock(manual));
         setScan({ ...scan, autofill: true });
         setError('');
@@ -169,10 +187,13 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
           <input disabled={saving || submitted} value={draft.packageDose} onChange={(event) => update({ packageDose: event.target.value })} placeholder="400 мг" />
         </label>
       </div>
+      {codeWarning}
+      <DispensingField value={dispensing} onChange={setNote} disabled={saving || submitted} />
       {error ? <p className="lc-form-error" role="alert">{error}</p> : null}
     </section> : null}
     {step === 2 ? <section className="lc-flow lc-flow--compact">
       <p className="lc-eyebrow">ОСТАТОК В УПАКОВКЕ</p><h3>Количество и срок годности</h3>
+      {codeWarning}
       {size
         ? <p>В полной упаковке <strong>{size.quantity.replace('.', ',')} {size.unit}</strong><br />Если упаковка открыта, укажите, сколько осталось.</p>
         : <p>Укажите, сколько препарата осталось в одной упаковке. Срок годности можно добавить позже.</p>}

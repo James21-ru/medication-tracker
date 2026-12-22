@@ -1,3 +1,5 @@
+import type { DispensingStatus } from './dispensing.ts';
+
 export type CatalogMedication = {
   name: string;
   form: string | null;
@@ -7,6 +9,8 @@ export type CatalogMedication = {
   package_unit?: 'шт.' | 'мл' | 'г' | null;
   manufacturer: string | null;
   registration_number: string | null;
+  dispensing?: DispensingStatus;
+  dispensing_as_of?: string;
 };
 
 export type CatalogResult =
@@ -38,24 +42,63 @@ function isMedication(value: unknown): value is CatalogMedication {
       .every((field) => row[field] === null || typeof row[field] === 'string');
 }
 
-async function lookupCatalogPart(directory: string, gtin: string, signal: AbortSignal): Promise<CatalogResult> {
-  const part = Number(gtin.at(-2));
+async function loadCatalogPart(directory: string, part: number, signal: AbortSignal): Promise<Record<string, unknown> | null> {
   const response = await fetch(`${directory}/${part}.json.gz`, {
-    signal, credentials: 'omit', cache: 'no-cache', redirect: 'error', referrerPolicy: 'no-referrer',
+    signal, mode: 'same-origin', credentials: 'omit', cache: 'no-cache', redirect: 'error', referrerPolicy: 'no-referrer',
   });
-  if (!response.ok) return { status: 'unavailable' };
+  if (!response.ok || signal.aborted) return null;
   const bytes = new Uint8Array(await response.arrayBuffer());
   // Некоторые серверы уже распаковывают файл по заголовку Content-Encoding.
   const text = bytes[0] === 31 && bytes[1] === 139
     ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
     : new TextDecoder().decode(bytes);
   const data = JSON.parse(text);
-  if (signal.aborted || data?.version !== 1 || data.part !== part || !data.items || typeof data.items !== 'object') {
-    return { status: 'unavailable' };
-  }
-  if (!Object.hasOwn(data.items, gtin)) return { status: 'not_found' };
-  const medication = data.items[gtin];
+  if (signal.aborted || data?.version !== 1 || data.part !== part || !data.items
+    || typeof data.items !== 'object' || Array.isArray(data.items)) return null;
+  return data.items;
+}
+
+async function lookupCatalogPart(directory: string, gtin: string, signal: AbortSignal): Promise<CatalogResult> {
+  const items = await loadCatalogPart(directory, Number(gtin.at(-2)), signal);
+  if (!items) return { status: 'unavailable' };
+  if (!Object.hasOwn(items, gtin)) return { status: 'not_found' };
+  const medication = items[gtin];
   return isMedication(medication) ? { status: 'found', medication } : { status: 'unavailable' };
+}
+
+export type CabinetCards = ReadonlyMap<string, CatalogMedication | null>;
+
+export function createCabinetCatalog(directory: string) {
+  // В памяти остаются только запрошенные карточки, без полных частей справочника.
+  const cache = new Map<string, CatalogMedication | null>();
+  return async (codes: string[], signal: AbortSignal): Promise<CabinetCards> => {
+    const results = new Map<string, CatalogMedication | null>();
+    if (!/^(?:\.\/|\/(?:[\w.-]+\/)*)catalog$/.test(directory)) return results;
+    const groups = new Map<number, string[]>();
+    for (const code of new Set(codes)) {
+      if (readGtin(code) !== code) continue;
+      if (cache.has(code)) { results.set(code, cache.get(code)!); continue; }
+      const part = Number(code.at(-2));
+      if (!groups.has(part)) groups.set(part, []);
+      groups.get(part)!.push(code);
+    }
+    const queue = groups.entries();
+    async function load() {
+      for (const [part, gtins] of queue) {
+        if (signal.aborted) return;
+        const items = await loadCatalogPart(directory, part, signal).catch(() => null);
+        if (!items || signal.aborted) continue;
+        for (const gtin of gtins) {
+          const item = items[gtin];
+          if (item !== undefined && !isMedication(item)) continue;
+          cache.set(gtin, item ?? null);
+          results.set(gtin, item ?? null);
+        }
+      }
+    }
+    await Promise.all([load(), load()]);
+    return results;
+  };
 }
 
 export async function lookupMedication(
@@ -119,13 +162,15 @@ export function manualStock(manual: Partial<MedicationDraft>): Partial<Medicatio
   return stock;
 }
 
+export function catalogIdentity(card: CatalogMedication) {
+  return { name: card.name.trim(), form: card.form?.trim() ?? '', packageDose: card.dosage?.trim() ?? '' };
+}
+
 export function medicationDraft(scan: MedicationScan | null, manual: Partial<MedicationDraft>): MedicationDraft {
   const item = scan?.autofill && scan.result.status === 'found' ? scan.result.medication : null;
   const size = scan?.autofill ? packageSize(scan) : null;
   return {
-    name: item?.name.trim() ?? '',
-    form: item?.form?.trim() || (scan ? '' : forms[0]),
-    packageDose: item?.dosage?.trim() ?? '',
+    ...(item ? catalogIdentity(item) : { name: '', form: scan ? '' : forms[0], packageDose: '' }),
     quantity: size && (!manual.unit || manual.unit === size.unit) ? size.quantity : '',
     unit: size?.unit ?? 'шт.',
     expiresOn: '',

@@ -10,7 +10,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from .catalog_data import QUERY, open_catalog, package_card
+from .catalog_data import catalog_query, open_catalog, package_card
 
 DESTINATION = Path(__file__).resolve().parents[2] / "telegram-mini-app" / "catalog-dev"
 
@@ -29,7 +29,7 @@ def export_catalog(path: Path, destination: Path) -> Counter:
             raise ValueError("Не найдена дата снимка МДЛП.")
         published = date.fromisoformat(source[0]).isoformat()
         expected = db.execute("SELECT count(*) FROM barcode_lookup").fetchone()[0]
-        for row in db.execute(QUERY + " ORDER BY b.gtin"):
+        for row in db.execute(catalog_query(db) + " ORDER BY b.gtin"):
             gtin = row["gtin"]
             if not re.fullmatch(r"[0-9]{14}", gtin) or not gtin.strip("0"):
                 raise ValueError("Некорректный формат GTIN.")

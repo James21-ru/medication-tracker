@@ -1,0 +1,85 @@
+.lc-dispensing-badge {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: #515967;
+  background: #edf0f4;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.lc-dispensing-badge--rx { color: #59429a; background: #f0ebff; }
+.lc-dispensing-badge--otc { color: #076451; background: #e2f6ef; }
+.lc-dispensing-badge--restricted { color: #814814; background: #fff0d9; }
+.lc-medication-card .lc-dispensing-badge { margin: 6px 0; }
+
+.lc-dispensing-details {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--lc-line);
+  color: var(--lc-ink);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 650;
+}
+.lc-dispensing-details small,
+.lc-dispensing-field small {
+  display: block;
+  flex-basis: 100%;
+  color: #586574;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.lc-dispensing-field small { margin-top: 7px; }
+.lc-flow > .lc-dispensing-details,
+.lc-edit-medication > .lc-dispensing-details { margin-top: 22px; }
+.lc-barcode-value .lc-dispensing-details { margin: 4px 0; padding: 10px 0 0; }
+.lc-dispensing-change {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: #714819;
+  background: #fff4df;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.lc-dispensing-filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 44px;
+  margin: -13px 2px 8px;
+  padding: 6px 0;
+  color: var(--lc-muted);
+  font-size: 14px;
+}
+.lc-dispensing-filter span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--lc-blue);
+  font-weight: 600;
+}
+.lc-dispensing-filter svg { width: 16px; transform: rotate(90deg); }
+.lc-dispensing-filter select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.lc-dispensing-filter:focus-within { outline: 2px solid var(--lc-blue); border-radius: 8px; }

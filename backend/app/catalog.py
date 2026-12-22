@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .catalog_data import QUERY, open_catalog, package_card
+from .catalog_data import catalog_query, open_catalog, package_card
 
 app = FastAPI(title="Справочник лекарств", openapi_url=None)
 app.add_middleware(
@@ -29,6 +30,8 @@ class Medicine(BaseModel):
     package: str | None
     manufacturer: str | None
     registration_number: str | None
+    dispensing: Literal["rx", "otc", "restricted", "unknown"]
+    dispensing_as_of: date | None = None
     package_quantity: int | float | None = Field(default=None, gt=0)
     package_unit: Literal["шт.", "мл", "г"] | None = None
 
@@ -52,7 +55,7 @@ def normalize_gtin(code: str) -> str:
 def find_medicines(gtin: str) -> list[Medicine]:
     path = Path(os.environ.get("MEDICINE_CATALOG_PATH", ""))
     with closing(open_catalog(path)) as db:
-        rows = db.execute(QUERY + " WHERE b.gtin = ?", (gtin,))
+        rows = db.execute(catalog_query(db) + " WHERE b.gtin = ?", (gtin,))
         return [Medicine.model_validate(package_card(row)) for row in rows]
 
 
