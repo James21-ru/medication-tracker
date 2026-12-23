@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Cabinet, Medication } from './domain/models';
+import { isStockAmount } from './domain/stock';
 import { dispensingFromCatalog, matchesIdentity, sameIdentity, type Dispensing } from './domain/dispensing';
 import {
   hasPackageEdits, lookupMedication, manualStock, medicationDraft, medicationForms, packageSize,
@@ -122,7 +123,10 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
       setStep(2);
       return;
     }
-    if (!draft.quantity.trim() || !Number.isFinite(Number(draft.quantity)) || Number(draft.quantity) < 0) { setError('Укажите количество: ноль или положительное число.'); return; }
+    if (!draft.quantity.trim() || !isStockAmount(Number(draft.quantity))) {
+      setError('Укажите ноль или положительное число, до шести знаков после запятой.');
+      return;
+    }
     if (draft.expiresOn && !expiryDateToIso(draft.expiresOn)) { setError('Введите существующую дату в формате ДД.ММ.ГГ или ДД.ММ.ГГГГ.'); return; }
     savingRef.current = true; setSaving(true); setSubmitted(true); setError('');
     try {

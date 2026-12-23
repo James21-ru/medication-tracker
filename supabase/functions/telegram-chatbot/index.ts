@@ -1,5 +1,7 @@
 import postgres from 'npm:postgres@3.4.9';
 import { decodeStoredRebuildState, doseRecordId } from '../telegram-mini-session/state-sync.ts';
+import { consumeStock, occursOn } from '../_shared/stock.ts';
+import { runStockReminders } from './stock-reminders.ts';
 
 type TelegramMessage = {
   message_id: number;
@@ -47,9 +49,9 @@ function sqlClient() {
   return postgres(Deno.env.get('LIFECARE_DB_URL') ?? requiredEnv('SUPABASE_DB_URL'), { prepare: false, max: 1, idle_timeout: 20 });
 }
 
-async function telegram(method: string, body: Record<string, unknown>) {
+async function telegram(method: string, body: Record<string, unknown>, signal?: AbortSignal) {
   const response = await fetch(`https://api.telegram.org/bot${requiredEnv('TELEGRAM_BOT_TOKEN')}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
   });
   const result = await response.json() as { ok?: boolean; result?: { message_id?: number }; description?: string };
   if (!response.ok || !result.ok) throw new Error(`telegram ${method} failed: ${result.description ?? response.status}`);
@@ -102,7 +104,7 @@ async function sendCabinetContents(sql: ReturnType<typeof postgres>, chatId: num
 async function sendWelcome(chatId: number) {
   await telegram('sendMessage', {
     chat_id: chatId,
-    text: 'Добро пожаловать в LifeCare!\n\nЯ буду бережно напоминать о запланированных приемах. В сообщении можно сразу отметить «Принять» или отложить напоминание, запас и история обновятся в приложении.\n\nНастройте препараты и график в мини-приложении. Отключить уведомления можно командой /stop.',
+    text: 'Добро пожаловать в LifeCare!\n\nЯ напомню о запланированных приемах. В сообщении можно отметить прием или отложить напоминание.\n\nЧтобы узнавать, когда пора пополнить запас, включите уведомления в Telegram в карточке нужного препарата. Остановить все напоминания можно командой /stop.',
     reply_markup: botMenu(),
   });
 }
@@ -126,7 +128,7 @@ async function handleMessage(sql: ReturnType<typeof postgres>, message: Telegram
   }
   if (command === '/notifications') {
     const rows = await sql<{ active: boolean }[]>`select active from mobile_auth.telegram_notification_subscriptions where telegram_user_id = ${message.from.id} and chat_id = ${message.chat.id}`;
-    await telegram('sendMessage', { chat_id: message.chat.id, text: rows[0]?.active ? 'Напоминания включены. Чтобы остановить их, отправьте /stop.' : 'Напоминания выключены. Чтобы включить их, отправьте /start.', reply_markup: appButton() });
+    await telegram('sendMessage', { chat_id: message.chat.id, text: rows[0]?.active ? 'Напоминания включены. Утренние уведомления о запасе настраиваются отдельно в карточке каждого препарата. Чтобы остановить все напоминания, отправьте /stop.' : 'Напоминания выключены. Чтобы включить их, отправьте /start.', reply_markup: appButton() });
   }
   if (command === '/cabinets') await sendCabinets(sql, message.chat.id, message.from.id);
 }
@@ -173,18 +175,6 @@ function dateInZone(timeZone: string) {
   return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
-function occursOn(schedule: MiniState['schedules'][number], date: string) {
-  if (!schedule.active || schedule.frequency === 'as-needed' || date < schedule.startOn || (schedule.endOn && date > schedule.endOn)) return false;
-  if (schedule.frequency === 'daily') return true;
-  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
-  if (schedule.frequency === 'weekdays') return schedule.weekdays.includes(weekday);
-  const days = Math.floor((new Date(`${date}T12:00:00Z`).getTime() - new Date(`${schedule.startOn}T12:00:00Z`).getTime()) / 86_400_000);
-  if (schedule.frequency === 'interval') return days >= 0 && days % Math.max(2, schedule.intervalDays ?? 2) === 0;
-  const active = Math.max(1, schedule.activeDays ?? 1);
-  const rest = Math.max(1, schedule.restDays ?? 1);
-  return days >= 0 && days % (active + rest) < active;
-}
-
 async function completeMiniAppDose(sql: ReturnType<typeof postgres>, telegramUserId: number, doseId: string, status: 'taken' | 'skipped') {
   return await sql.begin(async (transaction) => {
     const rows = await transaction<{ payload: unknown }[]>`select payload from mobile_auth.telegram_mini_app_states where telegram_user_id = ${telegramUserId} for update`;
@@ -197,12 +187,9 @@ async function completeMiniAppDose(sql: ReturnType<typeof postgres>, telegramUse
     const existing = state.doseRecords.find((item) => item.slotId === doseId);
     if (existing) return { ok: true, message: existing.status === 'taken' ? 'Этот прием уже отмечен как принятый.' : 'Этот прием уже отмечен как пропущенный.' };
     if (status === 'taken') {
-      const today = match[3];
-      const packages = state.packages.filter((item) => item.medicationId === schedule.medicationId && item.unit === time.unit && item.quantity > 0 && (!item.expiresOn || item.expiresOn >= today));
-      const available = packages.reduce((sum, item) => sum + Number(item.quantity), 0);
-      if (available < Number(time.quantity)) return { ok: false, message: `Недостаточно препарата в аптечке: доступно ${available} ${time.unit}.` };
-      let remaining = Number(time.quantity);
-      for (const pack of packages.sort((left, right) => (left.expiresOn ?? '9999-12-31').localeCompare(right.expiresOn ?? '9999-12-31'))) { const used = Math.min(remaining, Number(pack.quantity)); pack.quantity -= used; remaining -= used; }
+      const { packages, available } = consumeStock(state.packages, { ...time, medicationId: schedule.medicationId }, match[3]);
+      if (!packages) return { ok: false, message: `Недостаточно препарата в аптечке. Доступно ${available} ${time.unit}.` };
+      state.packages = packages;
     }
     state.doseRecords.push({ id: doseRecordId(doseId), slotId: doseId, status, medicationId: schedule.medicationId, date: match[3], time: time.time, quantity: time.quantity, unit: time.unit, completedAt: new Date().toISOString() });
     await transaction`update mobile_auth.telegram_mini_app_states set payload = ${JSON.stringify(state)}::text::jsonb, revision = revision + 1, updated_at = now() where telegram_user_id = ${telegramUserId}`;
@@ -297,7 +284,10 @@ async function runScheduler(sql: ReturnType<typeof postgres>) {
     return schedule && time && medication ? [{ telegram_user_id: candidate.telegram_user_id, chat_id: candidate.chat_id, dose_id: candidate.dose_id, medication_id: medication.id, medication_name: medication.name, scheduled_time: time.time, quantity: time.quantity, unit: time.unit, form: medication.form, amount: medication.packageDose ?? '' }] : [];
   });
   for (const dose of repeats) await deliverDose(sql, dose, 'repeat');
-  return { delivered: due.length, repeated: repeats.length };
+  const stock = await runStockReminders(sql, (chatId, text) =>
+    telegram('sendMessage', { chat_id: chatId, text, reply_markup: appButton() }, AbortSignal.timeout(5_000))
+  );
+  return { delivered: due.length, repeated: repeats.length, stock };
 }
 
 Deno.serve(async (request) => {

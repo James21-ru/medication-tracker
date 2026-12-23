@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { Medication, MedicationSchedule } from './domain/models';
+import { isStockAmount } from './domain/stock';
 import { useLifeCare } from './state/lifecare-store';
 import { Icon } from './ui/icons';
 import { Sheet } from './ui/sheet';
@@ -41,6 +42,10 @@ export function ScheduleFlow({ medication, unit, schedule, onClose, onSaved }: {
     const rest = Number(restDays);
     const normalizedTimes = times.map((item) => ({ time: item.time, quantity: Number(item.quantity.replace(',', '.')), unit }));
     if (planned && normalizedTimes.some((item) => !item.time || !Number.isFinite(item.quantity) || item.quantity <= 0)) { setError('Укажите корректное время и количество для каждого приема.'); return; }
+    if (planned && normalizedTimes.some((item) => !isStockAmount(item.quantity))) {
+      setError('Проверьте количество на прием. Можно указать до шести знаков после запятой.');
+      return;
+    }
     if (planned && new Set(normalizedTimes.map((item) => item.time)).size !== normalizedTimes.length) { setError('Время приема не должно повторяться.'); return; }
     if (frequency === 'weekdays' && !weekdays.length) { setError('Выберите хотя бы один день недели.'); return; }
     if (frequency === 'interval' && (!Number.isInteger(interval) || interval < 2)) { setError('Интервал должен быть не меньше двух дней.'); return; }

@@ -1,7 +1,7 @@
 {
   "type": "module",
   "scripts": {
-    "test:sync-server": "node --test --test-concurrency=1 supabase/functions/tests/state-sync.test.ts supabase/functions/tests/sync-devices.test.ts"
+    "test:sync-server": "node --test --test-concurrency=1 supabase/functions/tests/state-sync.test.ts supabase/functions/tests/sync-devices.test.ts supabase/functions/tests/stock-reminders.test.ts"
   },
   "dependencies": {
     "@neon/config": "^1.9.4",

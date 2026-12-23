@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { Medication, MedicationSchedule } from './domain/models';
 import { useLifeCare } from './state/lifecare-store';
+import { isStockAmount } from './domain/stock';
 import { Sheet } from './ui/sheet';
 
 const localDate = () => new Intl.DateTimeFormat('en-CA').format(new Date());
@@ -18,7 +19,7 @@ export function ManualDoseSheet({ medication, schedule, onClose }: { medication:
   const submit = async () => {
     if (savingRef.current) return;
     const amount = Number(quantity.replace(',', '.'));
-    if (!Number.isFinite(amount) || amount <= 0) { setError('Укажите количество принятого препарата.'); return; }
+    if (!isStockAmount(amount) || amount <= 0) { setError('Укажите количество больше нуля, до шести знаков после запятой.'); return; }
     record.current ??= { slotId: `manual:${schedule.id}:${localDate()}:${crypto.randomUUID()}`, date: localDate(), time: localTime(), medicationId: medication.id, quantity: amount, unit: time?.unit ?? 'шт.', status: 'taken' };
     savingRef.current = true; setSaving(true); setError('');
     try {

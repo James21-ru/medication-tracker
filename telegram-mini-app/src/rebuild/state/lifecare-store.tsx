@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { editedMedication, emptyData, makeId, type AddMedicationInput, type Cabinet, type CreateScheduleInput, type DoseRecord, type DoseStatus, type LifeCareData, type Medication, type MedicationPackage, type MedicationPatch, type MedicationSchedule } from '../domain/models';
 import { normalizeDispensing } from '../domain/dispensing';
+import { consumeStock, localDay, normalizeStockReminder, type StockReminder } from '../domain/stock';
 import { createBrowserSyncStorage, readLegacyData } from '../domain/storage';
 import { createTelegramSync, telegramSyncIdentity } from '../telegram-sync';
 import { bindSyncEvents, createSyncController, type SyncSnapshot } from '../domain/sync-controller';
@@ -20,6 +21,7 @@ type Store = {
   addMedication: (input: AddMedicationInput, operationId?: string) => Promise<Medication>;
   addPackage: (input: Omit<MedicationPackage, 'id' | 'createdAt'>, operationId?: string) => Promise<void>;
   updateMedication: (medicationId: string, patch: MedicationPatch) => Promise<void>;
+  saveStockReminder: (medicationId: string, settings: StockReminder) => Promise<void>;
   deleteMedication: (medicationId: string) => Promise<void>;
   resetData: () => Promise<void>;
   saveSchedule: (input: CreateScheduleInput, scheduleId?: string) => Promise<MedicationSchedule>;
@@ -149,6 +151,19 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
         medications: current.medications.map((item) => item.id === medicationId ? editedMedication(item, patch) : item),
       }));
     },
+    async saveStockReminder(medicationId, settings) {
+      const stockReminder = normalizeStockReminder(settings);
+      if (scope === deviceScope) stockReminder.telegram = false;
+      await update((current) => {
+        if (!current.medications.some((item) => item.id === medicationId)) {
+          throw new Error('Препарат больше не в аптечке.');
+        }
+        return {
+          ...current,
+          medications: current.medications.map((item) => item.id === medicationId ? { ...item, stockReminder } : item),
+        };
+      });
+    },
     async deleteMedication(medicationId) {
       await update((current) => ({ ...current, medications: current.medications.filter((item) => item.id !== medicationId), packages: current.packages.filter((item) => item.medicationId !== medicationId), schedules: current.schedules.filter((item) => item.medicationId !== medicationId), doseRecords: current.doseRecords.filter((item) => item.medicationId !== medicationId) }));
     },
@@ -167,25 +182,20 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
       return record?.status ?? 'pending';
     },
     async setDoseStatus(input) {
-      const data = engine.current!.getSnapshot().data;
-      if (data.doseRecords.some((item) => item.slotId === input.slotId && item.status === input.status)) {
-        await update((current) => current);
-        return { ok: true };
-      }
-      const today = new Intl.DateTimeFormat('en-CA').format(new Date());
-      const available = data.packages.filter((pack) => pack.medicationId === input.medicationId && pack.unit === input.unit && pack.quantity > 0 && (!pack.expiresOn || pack.expiresOn >= today)).reduce((total, pack) => total + pack.quantity, 0);
-      if (input.status === 'taken' && available < input.quantity) return { ok: false, error: `Недостаточно пригодного запаса: доступно ${available} ${input.unit}.` };
+      let error = '';
       await update((current) => {
         const existing = current.doseRecords.find((item) => item.slotId === input.slotId);
         if (existing?.status === input.status) return current;
         const records = existing ? current.doseRecords.map((item) => item.slotId === input.slotId ? { ...item, status: input.status, completedAt: new Date().toISOString() } : item) : [...current.doseRecords, { ...input, id: `dose:${input.slotId}`, completedAt: new Date().toISOString() }];
         if (input.status !== 'taken' || existing?.status === 'taken') return { ...current, doseRecords: records };
-        let remaining = input.quantity;
-        const packages = current.packages.map((pack) => ({ ...pack }));
-        packages.filter((pack) => pack.medicationId === input.medicationId && pack.unit === input.unit && pack.quantity > 0 && (!pack.expiresOn || pack.expiresOn >= today)).sort((left, right) => (left.expiresOn ?? '9999-12-31').localeCompare(right.expiresOn ?? '9999-12-31')).forEach((pack) => { const used = Math.min(remaining, pack.quantity); pack.quantity -= used; remaining -= used; });
+        const { available, packages } = consumeStock(current.packages, input, localDay());
+        if (!packages) {
+          error = `Недостаточно пригодного запаса. Доступно ${available} ${input.unit}.`;
+          return current;
+        }
         return { ...current, packages, doseRecords: records };
       });
-      return { ok: true };
+      return error ? { ok: false, error } : { ok: true };
     },
   }), [data, isReady, snapshot, scope, legacyCopies, update]);
 

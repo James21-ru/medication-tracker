@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { MedicationSchedule } from './domain/models';
+import { occursOn } from './domain/stock';
 import { useLifeCare } from './state/lifecare-store';
 import { EmptyState } from './ui/empty-state';
 import { Icon } from './ui/icons';
@@ -7,17 +7,6 @@ import { downloadMedicationReport, type ReportStats } from './report-pdf';
 
 type Period = 'today' | 'week' | 'month';
 const toKey = (date: Date) => new Intl.DateTimeFormat('en-CA').format(date);
-const daysBetween = (from: string, to: string) => Math.floor((new Date(`${to}T12:00:00`).getTime() - new Date(`${from}T12:00:00`).getTime()) / 86_400_000);
-
-function occursOn(schedule: MedicationSchedule, date: string) {
-  if (!schedule.active || schedule.frequency === 'as-needed' || date < schedule.startOn || (schedule.endOn && date > schedule.endOn)) return false;
-  if (schedule.frequency === 'daily') return true;
-  if (schedule.frequency === 'weekdays') return schedule.weekdays.includes(new Date(`${date}T12:00:00`).getDay());
-  const elapsed = daysBetween(schedule.startOn, date);
-  if (schedule.frequency === 'interval') return elapsed % Math.max(2, schedule.intervalDays ?? 2) === 0;
-  return elapsed % (Math.max(1, schedule.activeDays ?? 1) + Math.max(1, schedule.restDays ?? 1)) < Math.max(1, schedule.activeDays ?? 1);
-}
-
 function rangeFor(period: Period) {
   const end = new Date();
   const count = period === 'today' ? 1 : period === 'week' ? 7 : 30;

@@ -17,7 +17,12 @@ export function AccountScreen() {
         : 'Аптечки обновляются автоматически на всех устройствах с этим аккаунтом Telegram. Без интернета изменения сохраняются на устройстве.'}</p>
     </div></article>
     <section className="lc-account-section"><h2>Ваши данные</h2><div className="lc-account-list"><div><span><Icon name="case" /></span><p><strong>{data.cabinets.length}</strong><small>аптечек</small></p></div><div><span><Icon name="pill" /></span><p><strong>{data.medications.length}</strong><small>препаратов</small></p></div><div><span><Icon name="calendar" /></span><p><strong>{activeSchedules}</strong><small>графиков</small></p></div></div></section>
-    <section className="lc-account-section"><h2>Напоминания в Telegram</h2><article className="lc-account-info"><span><Icon name="calendar" /></span><div><strong>Подключите бота командой /start</strong><p>В назначенное время придет сообщение с кнопками «Принять» и «Отложить». Если не ответить, бот напомнит еще раз через 20 минут.</p></div></article></section>
+    {deviceOnly ? <section className="lc-account-section"><h2>Напоминания о запасе</h2>
+      <article className="lc-account-info"><span><Icon name="bell" /></span>
+        <div><strong>Внутри приложения</strong><p>Откройте препарат в аптечке и нажмите «Напоминание о запасе». Здесь можно указать, за сколько дней или при каком остатке предупредить о пополнении.</p></div>
+      </article>
+    </section> : <section className="lc-account-section"><h2>Напоминания в Telegram</h2><article className="lc-account-info"><span><Icon name="calendar" /></span><div><strong>Подключите бота командой /start</strong><p>В назначенное время придет сообщение с кнопками «Принять» и «Отложить». Если не ответить, бот напомнит еще раз через 20 минут.</p>
+      <p>Чтобы получать утреннюю сводку, откройте препарат в аптечке и нажмите «Напоминание о запасе». Уведомления в чате можно остановить командой /stop.</p></div></article></section>}
     {legacyCopies.length ? <LegacyCopies /> : null}
     <section className="lc-account-section"><h2>Копии данных</h2><article className="lc-account-info"><span><Icon name="check" /></span><div><strong>Контроль остается у вас</strong><p>Команда /stop отключает сообщения бота. Можно скачать данные, включая сохраненные версии при конфликте.</p></div></article><button className="lc-secondary-button" onClick={exportLocalCopy}>Скачать копию данных</button><button className="lc-account-danger" onClick={() => setResetOpen(true)}>Очистить копию на устройстве</button></section>
     <SheetPresence>{resetOpen ? <ResetDataSheet onClose={() => setResetOpen(false)} /> : null}</SheetPresence>

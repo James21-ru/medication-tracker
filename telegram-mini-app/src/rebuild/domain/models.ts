@@ -1,4 +1,5 @@
 import { normalizeDispensing, sameIdentity, type Dispensing } from './dispensing.ts';
+import { normalizeStockReminder, type StockReminder } from './stock.ts';
 
 export type Cabinet = {
   id: string;
@@ -15,6 +16,7 @@ export type Medication = {
   packageDose: string | null;
   barcode: string | null;
   dispensing?: Dispensing | null;
+  stockReminder?: StockReminder;
   createdAt: string;
 };
 
@@ -143,6 +145,7 @@ export function normalizeLifeCareData(value: unknown): LifeCareData {
       packageDose: typeof row?.packageDose === 'string' ? row.packageDose : null,
       barcode: typeof row?.barcode === 'string' ? row.barcode : null,
       ...(row?.dispensing !== undefined ? { dispensing: normalizeDispensing(row.dispensing) } : {}),
+      ...(row?.stockReminder !== undefined ? { stockReminder: normalizeStockReminder(row.stockReminder) } : {}),
       createdAt: text(row?.createdAt, new Date(0).toISOString()),
     }] : [];
   });

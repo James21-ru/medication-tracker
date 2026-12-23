@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
-import type { Cabinet, Medication, MedicationSchedule } from './domain/models';
+import type { Cabinet, Medication } from './domain/models';
 import { AddMedicationFlow } from './add-medication-flow';
 import { ScheduleFlow } from './schedule-flow';
+import { amountText, occursOn, type StockOverview } from './domain/stock';
+import { AddPackageSheet } from './add-package-sheet';
 import { useLifeCare } from './state/lifecare-store';
 import { EmptyState } from './ui/empty-state';
 import { Icon } from './ui/icons';
@@ -11,22 +13,18 @@ import { SheetPresence } from './ui/sheet-presence';
 const key = (date: Date) => new Intl.DateTimeFormat('en-CA').format(date);
 const addDays = (date: Date, offset: number) => { const result = new Date(date); result.setDate(result.getDate() + offset); return result; };
 const dayLabel = (date: Date) => new Intl.DateTimeFormat('ru-RU', { weekday: 'short' }).format(date).replace('.', '').toUpperCase();
-const daysBetween = (from: string, to: string) => Math.floor((new Date(to + 'T12:00:00').getTime() - new Date(from + 'T12:00:00').getTime()) / 86_400_000);
-const occursOn = (schedule: MedicationSchedule, date: string) => {
-  if (!schedule.active || schedule.frequency === 'as-needed' || date < schedule.startOn || (schedule.endOn && date > schedule.endOn)) return false;
-  if (schedule.frequency === 'daily') return true;
-  if (schedule.frequency === 'weekdays') return schedule.weekdays.includes(new Date(date + 'T12:00:00').getDay());
-  const elapsed = daysBetween(schedule.startOn, date);
-  if (schedule.frequency === 'interval') return elapsed % Math.max(2, schedule.intervalDays ?? 2) === 0;
-  return elapsed % (Math.max(1, schedule.activeDays ?? 1) + Math.max(1, schedule.restDays ?? 1)) < Math.max(1, schedule.activeDays ?? 1);
-};
 type PlannedDose = { slotId: string; medication: Medication; time: string; quantity: number; unit: string; date: string };
 
-export function DosesScreen({ announce }: { announce: (text: string) => void }) {
+export function DosesScreen({ announce, stock }: { announce: (text: string) => void; stock: StockOverview }) {
   const { data, doseStatus, setDoseStatus } = useLifeCare();
   const [selected, setSelected] = useState(() => new Date());
   const [message, setMessage] = useState('');
   const [messageError, setMessageError] = useState(false);
+  const [lastDose, setLastDose] = useState<PlannedDose | null>(null);
+  const [refillOpen, setRefillOpen] = useState(false);
+  const recent = data.medications.find((item) => item.id === lastDose?.medication.id);
+  const reminder = recent && stock.reminders.find((item) => item.medication.id === recent.id);
+  const showRefill = recent && lastDose && (messageError || reminder);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [selectMedicationOpen, setSelectMedicationOpen] = useState(false);
@@ -44,9 +42,11 @@ export function DosesScreen({ announce }: { announce: (text: string) => void }) 
   const nextDose = selectedKey === todayKey ? pending[0] : null;
   const setStatus = async (dose: PlannedDose, status: 'taken' | 'skipped') => {
     if (savingRef.current) return;
+    setLastDose(null);
     savingRef.current = true; setSaving(true); setMessageError(false); setMessage('Сохраняем отметку...');
     try {
       const result = await setDoseStatus({ slotId: dose.slotId, medicationId: dose.medication.id, date: dose.date, time: dose.time, quantity: dose.quantity, unit: dose.unit, status });
+      if (status === 'taken') setLastDose(dose);
       setMessageError(!result.ok);
       setMessage(result.ok ? (status === 'taken' ? `${dose.medication.name}: прием отмечен` : `${dose.medication.name}: прием пропущен`) : (result.error ?? 'Не удалось отметить прием.'));
     } catch (reason) {
@@ -55,7 +55,22 @@ export function DosesScreen({ announce }: { announce: (text: string) => void }) 
     } finally { savingRef.current = false; setSaving(false); }
   };
   const selectNewMedicationCabinet = (cabinet: Cabinet) => { setCabinetPickerOpen(false); setCabinetForMedication(cabinet); };
-  return <><section className="lc-doses-screen"><div className="lc-section-heading lc-section-heading--today"><div><p>{selectedKey === todayKey ? 'ПЛАН НА СЕГОДНЯ' : new Intl.DateTimeFormat('ru-RU', { month: 'long' }).format(selected).toUpperCase()}</p><h1>{selectedKey === todayKey ? 'Сегодня' : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' }).format(selected)}</h1></div><span className="lc-day-progress">{doses.length - pending.length} / {doses.length}</span></div><div className="lc-week" role="list" aria-label="Выбор дня">{week.map((day) => <button key={key(day)} className={key(day) === selectedKey ? 'is-selected' : ''} onClick={() => { setSelected(day); setMessage(''); setMessageError(false); }}><small>{dayLabel(day)}</small><strong>{day.getDate()}</strong></button>)}</div>{message ? <p className={`lc-action-message${messageError ? ' is-error' : ''}`} role="status">{message}</p> : null}{nextDose ? <NextDose dose={nextDose} saving={saving} onStatus={setStatus} /> : null}{doses.length ? <><div className="lc-doses-summary"><span>{pending.length ? `Осталось ${pending.length} ${pending.length === 1 ? 'прием' : pending.length < 5 ? 'приема' : 'приемов'}` : 'План на день выполнен'}</span><strong>{doses.length - pending.length} из {doses.length}</strong><i><b style={{ width: `${((doses.length - pending.length) / doses.length) * 100}%` }} /></i></div><div className="lc-dose-list"><h2>{nextDose ? 'Остальные приемы' : 'Приемы на день'}</h2>{doses.filter((dose) => dose.slotId !== nextDose?.slotId).map((dose) => <DoseCard key={dose.slotId} dose={dose} saving={saving} status={doseStatus(dose.slotId)} onStatus={(status) => setStatus(dose, status)} />)}</div></> : <EmptyState icon="calendar" title="На этот день приемов нет" description="Создайте прием: выберите препарат и настройте удобный график." />}</section><button className="lc-doses-add" onClick={() => setSelectMedicationOpen(true)}><Icon name="plus" />Создать прием</button><SheetPresence>{selectMedicationOpen ? <MedicationPicker medications={data.medications} cabinets={data.cabinets} onClose={() => setSelectMedicationOpen(false)} onMedication={(medication) => { setSelectMedicationOpen(false); setMedicationForSchedule(medication); }} onNewMedication={() => { setSelectMedicationOpen(false); setCabinetPickerOpen(true); }} /> : null}</SheetPresence>
+  return <><section className="lc-doses-screen"><div className="lc-section-heading lc-section-heading--today"><div><p>{selectedKey === todayKey ? 'ПЛАН НА СЕГОДНЯ' : new Intl.DateTimeFormat('ru-RU', { month: 'long' }).format(selected).toUpperCase()}</p><h1>{selectedKey === todayKey ? 'Сегодня' : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' }).format(selected)}</h1></div><span className="lc-day-progress">{doses.length - pending.length} / {doses.length}</span></div><div className="lc-week" role="list" aria-label="Выбор дня">{week.map((day) => <button key={key(day)} className={key(day) === selectedKey ? 'is-selected' : ''} onClick={() => { setSelected(day); setLastDose(null); setMessage(''); setMessageError(false); }}><small>{dayLabel(day)}</small><strong>{day.getDate()}</strong></button>)}</div>
+    {message && <div className={`lc-action-message${messageError ? ' is-error' : ''}`} role="status">
+      {message}
+      {showRefill && <button className="lc-after-dose" onClick={() => setRefillOpen(true)}>
+        <span>{!messageError && reminder ? reminder.forecast.quantity === 0 ? 'Запас закончился'
+          : `Осталось ${amountText(reminder.forecast.quantity, reminder.forecast.unit)}` : recent.name}</span>
+        <b>Пополнить</b>
+      </button>}
+    </div>}
+    {nextDose ? <NextDose dose={nextDose} saving={saving} onStatus={setStatus} /> : null}{doses.length ? <><div className="lc-doses-summary"><span>{pending.length ? `Осталось ${pending.length} ${pending.length === 1 ? 'прием' : pending.length < 5 ? 'приема' : 'приемов'}` : 'План на день выполнен'}</span><strong>{doses.length - pending.length} из {doses.length}</strong><i><b style={{ width: `${((doses.length - pending.length) / doses.length) * 100}%` }} /></i></div><div className="lc-dose-list"><h2>{nextDose ? 'Остальные приемы' : 'Приемы на день'}</h2>{doses.filter((dose) => dose.slotId !== nextDose?.slotId).map((dose) => <DoseCard key={dose.slotId} dose={dose} saving={saving} status={doseStatus(dose.slotId)} onStatus={(status) => setStatus(dose, status)} />)}</div></> : <EmptyState icon="calendar" title="На этот день приемов нет" description="Создайте прием: выберите препарат и настройте удобный график." />}</section><button className="lc-doses-add" onClick={() => setSelectMedicationOpen(true)}><Icon name="plus" />Создать прием</button><SheetPresence>{selectMedicationOpen ? <MedicationPicker medications={data.medications} cabinets={data.cabinets} onClose={() => setSelectMedicationOpen(false)} onMedication={(medication) => { setSelectMedicationOpen(false); setMedicationForSchedule(medication); }} onNewMedication={() => { setSelectMedicationOpen(false); setCabinetPickerOpen(true); }} /> : null}</SheetPresence>
+    <SheetPresence>{refillOpen && recent && lastDose ? <AddPackageSheet medication={recent} unit={lastDose.unit}
+      onClose={() => setRefillOpen(false)} onSaved={() => {
+        setRefillOpen(false); setLastDose(null);
+        setMessage(messageError ? 'Упаковка добавлена. Прием пока не отмечен.' : 'Упаковка добавлена.');
+        setMessageError(false);
+      }} /> : null}</SheetPresence>
     <SheetPresence>{cabinetPickerOpen ? <CabinetPicker cabinets={data.cabinets} onClose={() => setCabinetPickerOpen(false)} onChoose={selectNewMedicationCabinet} /> : null}</SheetPresence>
     <SheetPresence>{cabinetForMedication ? <AddMedicationFlow cabinet={cabinetForMedication} onClose={() => setCabinetForMedication(null)} onAdded={(medication) => { setCabinetForMedication(null); setMedicationForSchedule(medication); }} /> : null}</SheetPresence>
     <SheetPresence>{medicationForSchedule ? <ScheduleFlow medication={medicationForSchedule} unit={data.packages.find((item) => item.medicationId === medicationForSchedule.id)?.unit ?? 'шт.'} onClose={() => setMedicationForSchedule(null)} onSaved={() => {

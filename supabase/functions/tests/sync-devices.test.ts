@@ -92,6 +92,30 @@ test('Два независимых устройства согласуют ап
         { source: 'manual', status: 'otc' });
     });
 
+    await t.test('Порог с телефона и отключение напоминания с ноутбука передаются в обе стороны', async () => {
+      const settings = { enabled: true, days: 7, threshold: null, telegram: true };
+      await phone.controller.update((data) => ({
+        ...data,
+        medications: data.medications.map((item) => item.id === 'rx' ? { ...item, stockReminder: settings } : item),
+      }));
+      await phone.controller.sync();
+      await laptop.controller.sync();
+      const received = laptop.controller.getSnapshot().data.medications;
+      assert.deepEqual(received.find((item) => item.id === 'rx')?.stockReminder, settings);
+      assert.equal(received.find((item) => item.id === 'manual')?.stockReminder, undefined);
+
+      const disabled = { ...settings, enabled: false, telegram: false };
+      await laptop.controller.update((data) => ({
+        ...data,
+        medications: data.medications.map((item) => item.id === 'rx' ? { ...item, stockReminder: disabled } : item),
+      }));
+      await laptop.controller.sync();
+      await phone.controller.sync();
+      const updated = phone.controller.getSnapshot().data.medications.find((item) => item.id === 'rx');
+      assert.deepEqual(updated?.stockReminder, disabled);
+      assert.equal(updated?.dispensing?.status, 'rx');
+    });
+
     await t.test('Конкурирующие записи вызывают конфликт и сохраняют оба независимых добавления', async () => {
       let entered!: () => void;
       let release!: () => void;

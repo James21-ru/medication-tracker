@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Cabinet, Medication } from './domain/models';
 import { LifeCareProvider, useLifeCare } from './state/lifecare-store';
+import { useStockOverview } from './state/use-stock-overview';
+import { amountText, dayText, stockPriority, type StockForecast, type StockOverview } from './domain/stock';
+import { StockReminderSheet } from './ui/stock-reminder-sheet';
+import { StockBanner, StockDetail, StockLabel } from './ui/stock';
 import { useCabinetDispensing } from './state/use-cabinet-dispensing';
 import { dispensingLabel, normalizeDispensing, type DispensingStatus } from './domain/dispensing';
 import { DispensingBadge, DispensingDetails } from './ui/dispensing';
@@ -26,7 +30,8 @@ export function RebuiltApp() {
 }
 
 function LifeCareShell() {
-  const { isReady, sync, deviceOnly } = useLifeCare();
+  const { data, isReady, sync, deviceOnly } = useLifeCare();
+  const stock = useStockOverview(data);
   const [tab, setTab] = useState<Tab>('cabinet');
   const [notice, setNotice] = useState<{ text: string; id: number } | null>(null);
   const noticeSequence = useRef(0);
@@ -64,23 +69,38 @@ function LifeCareShell() {
         }}>{notice.text}</span>}
       </div>
       <div className="lc-tab-content" key={tab}>
-        {tab === 'cabinet' ? <CabinetScreen announce={announce} /> : tab === 'doses' ? <DosesScreen announce={announce} /> : tab === 'reports' ? <ReportsScreen /> : <AccountScreen />}
+        {tab === 'cabinet' ? <CabinetScreen announce={announce} stock={stock} /> : tab === 'doses' ? <DosesScreen announce={announce} stock={stock} /> : tab === 'reports' ? <ReportsScreen /> : <AccountScreen />}
       </div>
     </div>
-    <nav className="lc-tabbar" aria-label="Основная навигация">{([{ key: 'cabinet', label: 'Аптечка', icon: 'case' }, { key: 'doses', label: 'Приемы', icon: 'calendar' }, { key: 'reports', label: 'Отчеты', icon: 'chart' }, { key: 'account', label: 'Аккаунт', icon: 'person' }] as const).map((item) => <button key={item.key} aria-current={tab === item.key ? 'page' : undefined} className={tab === item.key ? 'is-active' : ''} onClick={() => setTab(item.key)}><Icon name={item.icon} /><span>{item.label}</span></button>)}</nav>
+    <nav className="lc-tabbar" aria-label="Основная навигация">
+      {([
+        { key: 'cabinet', label: 'Аптечка', icon: 'case' },
+        { key: 'doses', label: 'Приемы', icon: 'calendar' },
+        { key: 'reports', label: 'Отчеты', icon: 'chart' },
+        { key: 'account', label: 'Аккаунт', icon: 'person' },
+      ] as const).map((item) => {
+        const count = item.key === 'cabinet' && tab !== 'cabinet' ? stock.reminders.length : 0;
+        return <button key={item.key} aria-current={tab === item.key ? 'page' : undefined}
+          aria-label={count ? `Аптечка, напоминаний о запасе ${count}` : undefined}
+          className={tab === item.key ? 'is-active' : count ? 'lc-has-reminders' : ''} onClick={() => setTab(item.key)}>
+          <Icon name={item.icon} /><span>{item.label}</span>
+          {count > 0 && <span aria-hidden="true" className="lc-stock-count">{count > 99 ? '99+' : count}</span>}
+        </button>;
+      })}
+    </nav>
   </main>;
 }
 
-function CabinetScreen({ announce }: { announce: (text: string) => void }) {
+function CabinetScreen({ announce, stock }: { announce: (text: string) => void; stock: StockOverview }) {
   const { data } = useLifeCare();
   const [cabinetId, setCabinetId] = useState<string | null>(data.cabinets[0]?.id ?? null);
   const [createOpen, setCreateOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addCabinetChooserOpen, setAddCabinetChooserOpen] = useState(false);
   const [chooserOpen, setChooserOpen] = useState(false);
-  const [openedMedication, setOpenedMedication] = useState<Medication | null>(null);
+  const [openedId, setOpenedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<'name' | 'stock' | 'expiry'>('name');
+  const [view, setView] = useState<'all' | 'stock' | 'expiry'>('all');
   const [filter, setFilter] = useState<DispensingStatus | 'all'>('all');
   const selectedCabinet = data.cabinets.find((cabinet) => cabinet.id === cabinetId) ?? data.cabinets[0] ?? null;
   const items = useMemo(
@@ -88,28 +108,32 @@ function CabinetScreen({ announce }: { announce: (text: string) => void }) {
     [data.medications, selectedCabinet?.id],
   );
   const cabinetMedications = useCabinetDispensing(items);
-  const detailMedication = cabinetMedications.find((item) => item.id === openedMedication?.id);
-  useEffect(() => { setFilter('all'); }, [selectedCabinet?.id]);
+  const detailMedication = cabinetMedications.find((item) => item.id === openedId);
+  const detailForecast = openedId && stock.forecasts.get(openedId);
+  const resetFilters = () => { setFilter('all'); setView('all'); setSearch(''); };
+  useEffect(resetFilters, [selectedCabinet?.id]);
   const medications = useMemo(() => {
-    const today = new Intl.DateTimeFormat('en-CA').format(new Date());
-    const inThirtyDays = new Intl.DateTimeFormat('en-CA').format(new Date(Date.now() + 30 * 86_400_000));
-    const stockFor = (medication: Medication) => data.packages.filter((item) => item.medicationId === medication.id && (!item.expiresOn || item.expiresOn >= today)).reduce((total, item) => total + item.quantity, 0);
-    const expiryFor = (medication: Medication) => data.packages.filter((item) => item.medicationId === medication.id && item.quantity > 0).map((item) => item.expiresOn).filter((date): date is string => Boolean(date)).sort()[0] ?? '9999-12-31';
     const query = search.trim().toLocaleLowerCase('ru-RU');
-    return cabinetMedications
-      .filter((medication) => {
-        const status = normalizeDispensing(medication.dispensing)?.status ?? 'unknown';
-        return (filter === 'all' || filter === status) && medication.name.toLocaleLowerCase('ru-RU').includes(query);
-      })
-      .sort((left, right) => sort === 'stock' ? stockFor(left) - stockFor(right)
-        : sort === 'expiry' ? expiryFor(left).localeCompare(expiryFor(right)) : left.name.localeCompare(right.name, 'ru'))
-      .map((medication) => ({
-        medication, stock: stockFor(medication), expiresSoon: expiryFor(medication) <= inThirtyDays, expiry: expiryFor(medication),
-      }));
-  }, [cabinetMedications, data.packages, search, sort, filter]);
+    return cabinetMedications.flatMap((medication) => {
+      const status = normalizeDispensing(medication.dispensing)?.status ?? 'unknown';
+      if (filter !== 'all' && filter !== status) return [];
+      if (!medication.name.toLocaleLowerCase('ru-RU').includes(query)) return [];
+      const forecast = stock.forecasts.get(medication.id);
+      if (!forecast) return [];
+      if (view === 'stock' && (forecast.courseCovered || !['low', 'empty'].includes(forecast.status))) return [];
+      if (view === 'expiry' && !forecast.expiresSoon) return [];
+      return [{ medication, forecast }];
+    }).sort((a, b) => {
+      const priority = view === 'stock' ? stockPriority(a.forecast, b.forecast)
+        : view === 'expiry' ? a.forecast.expiresSoon!.localeCompare(b.forecast.expiresSoon!) : 0;
+      return priority || a.medication.name.localeCompare(b.medication.name, 'ru');
+    });
+  }, [cabinetMedications, stock.forecasts, search, view, filter]);
+  const filtering = filter !== 'all' || view !== 'all' || !!search.trim();
   return <>
     {selectedCabinet ? <section className="lc-cabinet">
       <div className="lc-section-heading"><div><p>ПРЕПАРАТЫ</p><h1>Аптечка</h1></div><button className="lc-round-add" onClick={() => setAddCabinetChooserOpen(true)} aria-label="Добавить препарат"><Icon name="plus" /></button></div>
+      <StockBanner stock={stock} announce={announce} />
       <button className="lc-cabinet-switcher" onClick={() => setChooserOpen(true)}><span className="lc-cabinet-switcher__icon"><Icon name="case" /></span><span><small>Выбранная аптечка</small><strong>{selectedCabinet.name}</strong></span><Icon name="chevron" /></button>
       <label className="lc-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Найти препарат" aria-label="Найти препарат" /></label>
       {items.length > 0 && <label className="lc-dispensing-filter">
@@ -125,32 +149,29 @@ function CabinetScreen({ announce }: { announce: (text: string) => void }) {
             <option key={status} value={status}>{dispensingLabel(status)}</option>)}
         </select>
       </label>}
-      {medications.length ? <>
-        <div className="lc-sort" role="group" aria-label="Сортировка препаратов">
-          <button className={sort === 'name' ? 'is-active' : ''} onClick={() => setSort('name')}>Все</button>
-          <button className={sort === 'stock' ? 'is-active' : ''} onClick={() => setSort('stock')}>Заканчиваются</button>
-          <button className={sort === 'expiry' ? 'is-active' : ''} onClick={() => setSort('expiry')}>Скоро истекает</button>
-        </div>
-        <div className="lc-medication-list">{medications.map(({ medication, stock, expiresSoon, expiry }) => {
-          const unit = data.packages.find((item) => item.medicationId === medication.id)?.unit ?? 'шт.';
-          const alert = stock <= 0 ? 'Нет запаса' : expiresSoon
-            ? `Срок до ${new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' }).format(new Date(`${expiry}T12:00:00`))}`
-            : null;
-          return <button className="lc-medication-card" key={medication.id} onClick={() => setOpenedMedication(medication)}>
+      {items.length > 0 && <div className="lc-sort" role="group" aria-label="Фильтр по запасам">
+        {([['all', 'Все'], ['stock', 'Заканчиваются'], ['expiry', 'Скоро истекает']] as const).map(([key, label]) =>
+          <button key={key} aria-pressed={view === key} className={view === key ? 'is-active' : ''}
+            onClick={() => setView(key)}>{label}</button>)}
+      </div>}
+      {medications.length ? <div className="lc-medication-list">
+        {medications.map(({ medication, forecast }) =>
+          <button className="lc-medication-card" key={medication.id} onClick={() => setOpenedId(medication.id)}>
             <div className="lc-medication-card__icon"><Icon name="pill" /></div>
             <div>
               <h2>{medication.name}</h2>
               <p>{medication.form}{medication.packageDose ? ` · ${medication.packageDose}` : ''}</p>
               <DispensingBadge value={medication.dispensing} />
-              <strong className={stock <= 0 ? 'is-empty' : ''}>В наличии: {stock} {unit}</strong>
-              {alert ? <small className={stock <= 0 ? 'is-critical' : 'is-warning'}>{alert}</small> : null}
+              <StockLabel medication={medication} forecast={forecast} />
             </div>
             <Icon name="chevron" />
-          </button>;
-        })}</div>
-      </> : filter !== 'all' || search.trim()
-        ? <EmptyState icon="pill" title="Ничего не найдено" description="Проверьте название и условия отпуска."
-            action={<button className="lc-secondary-button" onClick={() => { setSearch(''); setFilter('all'); }}>Показать все препараты</button>} />
+          </button>)}
+      </div> : filtering
+        ? <EmptyState icon="pill" title="Ничего не найдено"
+            description={view === 'stock' ? 'По выбранным условиям нет препаратов с низким остатком.'
+              : view === 'expiry' ? 'Нет подходящих упаковок со сроком годности в ближайшие 30 дней.'
+              : 'Проверьте название и условия отпуска.'}
+            action={<button className="lc-secondary-button" onClick={resetFilters}>Показать все препараты</button>} />
         : <EmptyState icon="case" title="Здесь будут ваши препараты" description="Добавьте первый препарат, чтобы видеть запас и срок годности."
             action={<button className="lc-primary-button" onClick={() => setAddCabinetChooserOpen(true)}><Icon name="plus" />Добавить препарат</button>} />}
     </section> : <EmptyState icon="case" title="Создайте аптечку" description="Записывайте, какие лекарства есть дома, на работе или в поездке." action={<button className="lc-primary-button" onClick={() => setCreateOpen(true)}><Icon name="plus" />Создать аптечку</button>} />}
@@ -162,29 +183,70 @@ function CabinetScreen({ announce }: { announce: (text: string) => void }) {
     <SheetPresence>{addOpen && selectedCabinet ? <AddMedicationFlow cabinet={selectedCabinet} onClose={() => setAddOpen(false)} /> : null}</SheetPresence>
     <SheetPresence>{addCabinetChooserOpen ? <CabinetChooser current={selectedCabinet} onClose={() => setAddCabinetChooserOpen(false)} onSelect={(cabinet) => { setCabinetId(cabinet.id); setAddCabinetChooserOpen(false); setAddOpen(true); }} onCreate={() => { setAddCabinetChooserOpen(false); setCreateOpen(true); }} /> : null}</SheetPresence>
     <SheetPresence>{chooserOpen ? <CabinetChooser current={selectedCabinet} onClose={() => setChooserOpen(false)} onSelect={(cabinet) => { setCabinetId(cabinet.id); setChooserOpen(false); }} onCreate={() => { setChooserOpen(false); setCreateOpen(true); }} /> : null}</SheetPresence>
-    <SheetPresence>{detailMedication ? <MedicationDetail announce={announce} medication={detailMedication} onClose={() => setOpenedMedication(null)} /> : null}</SheetPresence>
+    <SheetPresence>{detailMedication && detailForecast ? <MedicationDetail announce={announce} medication={detailMedication}
+      forecast={detailForecast} today={stock.today} onClose={() => setOpenedId(null)} /> : null}</SheetPresence>
   </>;
 }
 
-function MedicationDetail({ medication, onClose, announce }: { medication: Medication; onClose: () => void; announce: (text: string) => void }) {
+function MedicationDetail({ medication, forecast, today, onClose, announce }: {
+  medication: Medication; forecast: StockForecast; today: string; onClose: () => void; announce: (text: string) => void;
+}) {
   const { data } = useLifeCare();
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
   const [packageOpen, setPackageOpen] = useState(false);
   const [manualDoseOpen, setManualDoseOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const packages = data.packages.filter((item) => item.medicationId === medication.id);
-  const stock = packages.filter((item) => !item.expiresOn || item.expiresOn >= new Intl.DateTimeFormat('en-CA').format(new Date())).reduce((total, item) => total + item.quantity, 0);
-  const unit = packages[0]?.unit ?? 'шт.';
+  const unit = forecast.unit || packages[0]?.unit || 'шт.';
   const schedule = data.schedules.find((item) => item.medicationId === medication.id && item.active);
   const asNeededSchedule = data.schedules.find((item) => item.medicationId === medication.id && item.active && item.frequency === 'as-needed');
-  const today = new Intl.DateTimeFormat('en-CA').format(new Date());
-  return <>{<Sheet title="Карточка препарата" onClose={onClose} footer={<div className="lc-flow-actions"><button className="lc-secondary-button" onClick={() => setPackageOpen(true)}>Пополнить</button><button className="lc-primary-button" onClick={() => setScheduleOpen(true)}>{schedule ? 'Изменить график' : 'Настроить прием'}</button></div>}><div className="lc-medication-detail"><div className="lc-medication-detail__icon"><Icon name="pill" /></div><h2>{medication.name}</h2><p>{medication.form}{medication.packageDose ? ` · ${medication.packageDose}` : ''}</p><DispensingDetails value={medication.dispensing} /><section><span>В наличии</span><strong>{stock} {unit}</strong></section><section><span>График</span><strong>{schedule ? `${schedule.frequency === 'daily' ? 'Каждый день' : schedule.frequency === 'as-needed' ? 'По необходимости' : 'Настроен'}${schedule.frequency === 'as-needed' ? '' : ` в ${schedule.times.map((item) => item.time).join(', ')}`}` : 'Не настроен'}</strong></section>{asNeededSchedule ? <button className="lc-manual-dose-button" onClick={() => setManualDoseOpen(true)}>Отметить прием сейчас</button> : null}<div className="lc-medication-actions"><button onClick={() => setEditOpen(true)}>Изменить данные</button><button onClick={() => setDeleteOpen(true)}>Удалить препарат</button></div><div className="lc-package-list"><h3>Упаковки</h3>{packages.sort((left, right) => (left.expiresOn ?? '9999-12-31').localeCompare(right.expiresOn ?? '9999-12-31')).map((pack) => <div key={pack.id}><span><strong>{pack.quantity} {pack.unit}</strong><small>{pack.expiresOn ? `Годен до ${new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(new Date(`${pack.expiresOn}T12:00:00`))}` : 'Срок не указан'}</small></span><em className={pack.expiresOn && pack.expiresOn < today ? 'is-expired' : ''}>{pack.expiresOn && pack.expiresOn < today ? 'Просрочена' : 'Пригодна'}</em></div>)}</div></div></Sheet>}<SheetPresence>{scheduleOpen ? <ScheduleFlow medication={medication} unit={unit} schedule={schedule} onClose={() => setScheduleOpen(false)} onSaved={() => {
-      setScheduleOpen(false);
-      onClose();
-      announce('График сохранен');
-    }} /> : null}</SheetPresence>
-    <SheetPresence>{packageOpen ? <AddPackageSheet medication={medication} unit={unit} onClose={() => setPackageOpen(false)} /> : null}</SheetPresence>
+  return <>
+    <Sheet title="Карточка препарата" onClose={onClose}
+      footer={<div className="lc-flow-actions">
+        <button className="lc-secondary-button" onClick={() => setPackageOpen(true)}>Пополнить</button>
+        <button className="lc-primary-button" onClick={() => setScheduleOpen(true)}>{schedule ? 'Изменить график' : 'Настроить прием'}</button>
+      </div>}>
+      <div className="lc-medication-detail">
+        <div className="lc-medication-detail__icon"><Icon name="pill" /></div>
+        <h2>{medication.name}</h2>
+        <p>{medication.form}{medication.packageDose ? ` · ${medication.packageDose}` : ''}</p>
+        <DispensingDetails value={medication.dispensing} />
+        <StockDetail medication={medication} forecast={forecast} onConfigure={() => setReminderOpen(true)} />
+        <section><span>График</span><strong>{schedule
+          ? `${schedule.frequency === 'daily' ? 'Каждый день' : schedule.frequency === 'as-needed' ? 'По необходимости' : 'Настроен'}${schedule.frequency === 'as-needed' ? '' : ` в ${schedule.times.map((item) => item.time).join(', ')}`}`
+          : 'Не настроен'}</strong></section>
+        {asNeededSchedule && <button className="lc-manual-dose-button" onClick={() => setManualDoseOpen(true)}>Отметить прием сейчас</button>}
+        <div className="lc-medication-actions">
+          <button onClick={() => setEditOpen(true)}>Изменить данные</button>
+          <button onClick={() => setDeleteOpen(true)}>Удалить препарат</button>
+        </div>
+        <div className="lc-package-list"><h3>Упаковки</h3>
+          {packages.sort((a, b) => (a.expiresOn ?? '9999-12-31').localeCompare(b.expiresOn ?? '9999-12-31')).map((pack) => {
+            const expired = pack.expiresOn && pack.expiresOn < today;
+            return <div key={pack.id}>
+              <span><strong>{amountText(pack.quantity, pack.unit)}</strong>
+                <small>{pack.expiresOn ? `Годен до ${dayText(pack.expiresOn)} ${pack.expiresOn.slice(0, 4)}` : 'Срок не указан'}</small>
+              </span>
+              <em className={expired ? 'is-expired' : ''}>{expired ? 'Просрочена' : pack.quantity > 0 ? 'Пригодна' : 'Пустая'}</em>
+            </div>;
+          })}
+        </div>
+      </div>
+    </Sheet>
+    <SheetPresence>{scheduleOpen ? <ScheduleFlow medication={medication} unit={unit} schedule={schedule}
+      onClose={() => setScheduleOpen(false)} onSaved={() => {
+        setScheduleOpen(false);
+        announce('График сохранен');
+      }} /> : null}</SheetPresence>
+    <SheetPresence>{reminderOpen ? <StockReminderSheet medication={medication} forecast={forecast}
+      onClose={() => setReminderOpen(false)} onSaved={() => {
+        setReminderOpen(false);
+        announce('Настройки напоминания сохранены');
+      }} /> : null}</SheetPresence>
+    <SheetPresence>{packageOpen ? <AddPackageSheet medication={medication} unit={unit} onClose={() => setPackageOpen(false)}
+      onSaved={() => { setPackageOpen(false); announce('Упаковка добавлена'); }} /> : null}</SheetPresence>
     <SheetPresence>{manualDoseOpen && asNeededSchedule ? <ManualDoseSheet medication={medication} schedule={asNeededSchedule} onClose={() => setManualDoseOpen(false)} /> : null}</SheetPresence>
     <SheetPresence>{editOpen ? <EditMedicationSheet medication={medication} onClose={() => setEditOpen(false)} /> : null}</SheetPresence>
     <SheetPresence>{deleteOpen ? <DeleteMedicationSheet medication={medication} onClose={() => setDeleteOpen(false)} onDeleted={onClose} /> : null}</SheetPresence></>;

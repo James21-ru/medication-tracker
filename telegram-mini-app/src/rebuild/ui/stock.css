@@ -1,0 +1,156 @@
+.lc-stock-banner {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 18px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  margin: -4px 0 12px;
+  padding: 12px;
+  border: 1px solid #f3dfbe;
+  border-radius: 18px;
+  background: #fff6e7;
+  color: #753d09;
+  text-align: left;
+}
+.lc-stock-banner:active { background: #fcebd1; }
+.lc-stock-symbol {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: #ffe6bc;
+  border-radius: 13px;
+  color: #a65600;
+}
+.lc-stock-symbol svg { width: 22px; }
+.lc-stock-banner strong { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; font-size: 16px; }
+.lc-stock-banner b {
+  min-width: 21px;
+  padding: 2px 6px;
+  border-radius: 20px;
+  color: white;
+  background: #9b4f0b;
+  font-size: 12px;
+  text-align: center;
+}
+.lc-stock-banner small { display: block; margin-top: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.lc-tabbar button.lc-has-reminders { position: relative; }
+.lc-tabbar .lc-stock-count {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 4px);
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 12px;
+  border: 2px solid white;
+  background: #be490f;
+  color: white;
+  font: 700 10px/15px system-ui, sans-serif;
+}
+.lc-stock-label { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.lc-stock-label strong,
+.lc-stock-label small,
+.lc-stock-detail p { font-size: 13px; line-height: 1.4; }
+.lc-stock-label small { margin: 0; color: #785019; }
+.lc-stock-label[data-tone="quiet"] strong { color: #16725c; }
+.lc-stock-label[data-tone="soon"] strong,
+.lc-stock-detail[data-tone="soon"] strong,
+.lc-stock-detail[data-tone="soon"] p { color: #925000; }
+.lc-stock-label[data-tone="urgent"] strong,
+.lc-stock-label[data-tone="urgent"] small,
+.lc-stock-detail[data-tone="urgent"] strong,
+.lc-stock-detail[data-tone="urgent"] p { color: #b43631; }
+.lc-stock-detail, .lc-stock-setting {
+  padding: 14px 0;
+  border-top: 1px solid var(--lc-line);
+  color: var(--lc-ink);
+  text-align: left;
+  font-size: 14px;
+}
+.lc-stock-detail > div { display: flex; justify-content: space-between; gap: 12px; }
+.lc-stock-detail > div span { color: #606976; }
+.lc-stock-detail > div strong { max-width: 65%; text-align: right; }
+.lc-stock-detail p, .lc-stock-detail small, .lc-stock-setting small {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: #596574;
+}
+.lc-stock-setting {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 22px minmax(0,1fr) 17px;
+  gap: 10px;
+  width: 100%;
+  font-weight: 650;
+  background: transparent;
+}
+.lc-stock-setting svg:first-child { color: var(--lc-blue); }
+.lc-stock-setting svg:last-child { color: var(--lc-muted); }
+.lc-stock-list { display: grid; gap: 12px; padding: 6px 0 14px; }
+.lc-stock-list p, .lc-stock-done p { margin: 0; font-size: 14px; line-height: 1.4; color: #606976; }
+.lc-stock-list article {
+  padding: 16px;
+  border: 1px solid var(--lc-line);
+  border-radius: 18px;
+  background: var(--lc-surface);
+  overflow-wrap: anywhere;
+}
+.lc-stock-list__location { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #586574; }
+.lc-stock-list__location svg { flex: 0 0 17px; width: 17px; }
+.lc-stock-list h3 { margin: 10px 0 3px; font-size: 19px; }
+.lc-stock-list .lc-stock-label { margin-top: 8px; }
+.lc-stock-list .lc-stock-label strong { font-size: 15px; }
+.lc-stock-list__actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.lc-stock-list__actions .lc-secondary-button { min-height: 44px; flex: 1; font-size: 15px; }
+.lc-stock-list__actions .lc-secondary-button svg { width: 18px; }
+.lc-stock-list__actions .lc-icon-button { color: var(--lc-blue); }
+.lc-stock-done { text-align: center; padding: 38px 20px; }
+.lc-stock-done h3 { margin: 12px 0 6px; font-size: 21px; }
+.lc-stock-done svg { width: 52px; padding: 12px; border-radius: 50%; color: #0d815e; background: #daf6ed; }
+@media (max-width: 359px) {
+  .lc-cabinet .lc-sort { gap: 4px; }
+  .lc-cabinet .lc-sort button { padding: 0 7px; }
+}
+.lc-stock-label[data-tone="quiet"]:is([data-status="empty"],[data-status="unknown"]) strong { color: #606976; }
+.lc-refill-preview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 14px;
+  color: #55606e;
+  overflow-wrap: anywhere;
+}
+.lc-refill-preview span + span { color: #087459; }
+.lc-app-shell .lc-save-notice { z-index: 65; }
+.lc-medication-card .lc-stock-label small {
+  display: block;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+.lc-stock-label, .lc-stock-summary, .lc-stock-detail { text-wrap: pretty; }
+.lc-stock-label[data-status="ok"] small { color: #835009; }
+.lc-after-dose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 12px;
+  gap: 8px;
+  font-size: 14px;
+  border-radius: 10px;
+  background: var(--lc-surface);
+  color: var(--lc-ink);
+}
+.lc-after-dose b { color: #0766c5; }
+.lc-after-dose span { min-width: 0; overflow-wrap: anywhere; }
