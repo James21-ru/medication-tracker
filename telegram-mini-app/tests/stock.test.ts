@@ -35,6 +35,57 @@ test('Общий список учитывает все аптечки, сохр
   assert.deepEqual([1, 3, 11, 14, 21, 22, 30].map(dayCount), ['1 день', '3 дня', '11 дней', '14 дней', '21 день', '22 дня', '30 дней']);
 });
 
+test('Назначение без упаковки сохраняет единицу учета и не создает ложных предупреждений', () => {
+  for (const unit of ['шт.', 'мл', 'г']) {
+    const data = normalizeLifeCareData({
+      version: 2, cabinets: [{ id: 'cab', name: 'Учебная' }],
+      medications: [{ id: 'm', cabinetId: 'cab', name: 'Пример', form: 'Форма', initialUnit: unit }],
+    });
+    assert.equal(data.medications[0].initialUnit, unit);
+    assert.deepEqual(data.packages, []);
+    assert.deepEqual(data.schedules, []);
+    const before = stockOverview(data, today);
+    const initial = before.forecasts.get('m')!;
+    assert.equal(initial.unit, unit);
+    assert.equal(initial.status, 'unknown');
+    assert.equal(initial.awaitingPackage, true);
+    assert.equal(shouldRemindStock(initial, defaults), false);
+    assert.deepEqual(before.reminders, []);
+
+    const planned = normalizeLifeCareData({ ...data, schedules: [{ ...daily, times: [dose('a', '09:00', 1, unit)] }] });
+    const pending = stockOverview(planned, today);
+    assert.equal(pending.forecasts.get('m')?.unit, unit);
+    assert.equal(pending.forecasts.get('m')?.shortageOn, null);
+    assert.equal(pending.forecasts.get('m')?.courseCovered, false);
+    assert.deepEqual(pending.reminders, []);
+
+    for (const quantity of [1, 0]) {
+      const withPack = normalizeLifeCareData({ ...planned, packages: [{ ...pack(quantity, null, unit), id: 'p' }] });
+      const after = stockOverview(withPack, today);
+      assert.equal(after.forecasts.get('m')?.awaitingPackage, undefined);
+      assert.equal(after.forecasts.get('m')?.status, quantity ? 'low' : 'empty');
+      assert.equal(after.reminders.length, 1);
+    }
+  }
+});
+
+test('Первая упаковка задает фактическую единицу, неизвестные единицы назначения игнорируются', () => {
+  const data = normalizeLifeCareData({
+    version: 2, cabinets: [{ id: 'cab', name: 'Учебная' }],
+    medications: [
+      { id: 'm', cabinetId: 'cab', name: 'Пример А', form: 'Форма', initialUnit: 'г' },
+      { id: 'n', cabinetId: 'cab', name: 'Пример Б', form: 'Форма', initialUnit: 'мг' },
+    ],
+    packages: [{ ...pack(50, null, 'мл'), id: 'p' }],
+  });
+  assert.equal(data.medications[1].initialUnit, undefined);
+  const result = stockOverview(data, today);
+  assert.equal(result.forecasts.get('m')?.unit, 'мл');
+  assert.equal(result.forecasts.get('m')?.status, 'ok');
+  assert.equal(result.forecasts.get('n')?.status, 'empty');
+  assert.deepEqual(result.reminders.map((entry) => entry.medication.id), ['n']);
+});
+
 test('Уведомления в Telegram требуют явного включения, настройки ограничены по диапазону и точности', () => {
   assert.deepEqual(defaults, { enabled: true, days: 3, threshold: null, telegram: false });
   for (const value of [null, [], 'true', { days: 0, threshold: -1, telegram: 1 }, { days: 31, threshold: 1_000_001, telegram: 'true' },

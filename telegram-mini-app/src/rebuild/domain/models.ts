@@ -1,5 +1,5 @@
 import { normalizeDispensing, sameIdentity, type Dispensing } from './dispensing.ts';
-import { normalizeStockReminder, type StockReminder } from './stock.ts';
+import { isStockUnit, normalizeStockReminder, type StockReminder, type StockUnit } from './stock.ts';
 
 export type Cabinet = {
   id: string;
@@ -17,14 +17,27 @@ export type Medication = {
   barcode: string | null;
   dispensing?: Dispensing | null;
   stockReminder?: StockReminder;
+  initialUnit?: StockUnit;
   createdAt: string;
 };
 
 export type MedicationPatch = Pick<Medication, 'name' | 'category' | 'form' | 'packageDose' | 'dispensing'> & {
   catalogUnknown?: boolean;
+  initialUnit?: StockUnit;
 };
 
-export function editedMedication(item: Medication, patch: MedicationPatch): Medication {
+export function canEditInitialUnit(item: Medication, data: LifeCareData) {
+  return isStockUnit(item.initialUnit)
+    && !data.packages.some((pack) => pack.medicationId === item.id)
+    && !data.schedules.some((schedule) => schedule.medicationId === item.id)
+    && !data.doseRecords.some((record) => record.medicationId === item.id);
+}
+
+export function editedMedication(item: Medication, patch: MedicationPatch, data?: LifeCareData): Medication {
+  if (patch.initialUnit !== undefined && patch.initialUnit !== item.initialUnit
+    && (!isStockUnit(patch.initialUnit) || !data || !canEditInitialUnit(item, data))) {
+    throw new Error('Единицу учета изменить нельзя. Проверьте упаковки, график и историю приемов.');
+  }
   const same = sameIdentity(item, patch);
   const previous = normalizeDispensing(item.dispensing);
   const selected = normalizeDispensing(patch.dispensing);
@@ -37,6 +50,7 @@ export function editedMedication(item: Medication, patch: MedicationPatch): Medi
   return {
     ...item, name: patch.name.trim(), category: patch.category, form: patch.form, packageDose: patch.packageDose,
     barcode: same ? item.barcode : null,
+    ...(patch.initialUnit !== undefined ? { initialUnit: patch.initialUnit } : {}),
     ...(item.dispensing !== undefined || dispensing ? { dispensing } : {}),
   };
 }
@@ -146,6 +160,7 @@ export function normalizeLifeCareData(value: unknown): LifeCareData {
       barcode: typeof row?.barcode === 'string' ? row.barcode : null,
       ...(row?.dispensing !== undefined ? { dispensing: normalizeDispensing(row.dispensing) } : {}),
       ...(row?.stockReminder !== undefined ? { stockReminder: normalizeStockReminder(row.stockReminder) } : {}),
+      ...(isStockUnit(row?.initialUnit) ? { initialUnit: row.initialUnit } : {}),
       createdAt: text(row?.createdAt, new Date(0).toISOString()),
     }] : [];
   });

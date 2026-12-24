@@ -6,6 +6,7 @@ import { createBrowserSyncStorage, readLegacyData } from '../domain/storage';
 import { createTelegramSync, telegramSyncIdentity } from '../telegram-sync';
 import { bindSyncEvents, createSyncController, type SyncSnapshot } from '../domain/sync-controller';
 import { equal, mergeLifeCareData } from '../domain/sync-merge';
+import { importPrescription, type PrescriptionRow } from '../domain/prescription-import';
 
 type Store = {
   data: LifeCareData;
@@ -19,6 +20,7 @@ type Store = {
   exportLegacy: (index: number) => void;
   createCabinet: (name: string) => Promise<{ cabinet?: Cabinet; existing?: Cabinet; error?: string }>;
   addMedication: (input: AddMedicationInput, operationId?: string) => Promise<Medication>;
+  addPrescription: (cabinetId: string, rows: PrescriptionRow[]) => Promise<void>;
   addPackage: (input: Omit<MedicationPackage, 'id' | 'createdAt'>, operationId?: string) => Promise<void>;
   updateMedication: (medicationId: string, patch: MedicationPatch) => Promise<void>;
   saveStockReminder: (medicationId: string, settings: StockReminder) => Promise<void>;
@@ -142,14 +144,19 @@ export function LifeCareProvider({ children }: { children: ReactNode }) {
       }));
       return medication;
     },
+    async addPrescription(cabinetId, rows) {
+      await update((current) => importPrescription(current, cabinetId, rows));
+    },
     async addPackage(input, operationId = makeId('package')) {
       await update((current) => current.packages.some((item) => item.id === operationId) ? current : ({ ...current, packages: [...current.packages, { ...input, id: operationId, createdAt: new Date().toISOString() }] }));
     },
     async updateMedication(medicationId, patch) {
-      await update((current) => ({
-        ...current,
-        medications: current.medications.map((item) => item.id === medicationId ? editedMedication(item, patch) : item),
-      }));
+      await update((current) => {
+        const target = current.medications.find((item) => item.id === medicationId);
+        if (!target) throw new Error('Препарат больше не в аптечке.');
+        const edited = editedMedication(target, patch, current);
+        return { ...current, medications: current.medications.map((item) => item.id === medicationId ? edited : item) };
+      });
     },
     async saveStockReminder(medicationId, settings) {
       const stockReminder = normalizeStockReminder(settings);

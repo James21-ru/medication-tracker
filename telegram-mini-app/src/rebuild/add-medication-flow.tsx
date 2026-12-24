@@ -7,6 +7,7 @@ import {
   type MedicationDraft, type MedicationScan,
 } from './domain/medication-barcode';
 import { BarcodeScanner } from './barcode-scanner';
+import { PrescriptionSheet } from './prescription-sheet';
 import { requestCamera, stopCamera } from './scanner-camera';
 import { expiryDateToIso, formatExpiryDate } from './date-input';
 import { useLifeCare } from './state/lifecare-store';
@@ -47,7 +48,9 @@ function ScanResult({ scan, mismatch, apply, clear }: { scan: MedicationScan; mi
   </div>;
 }
 
-export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabinet; onClose: () => void; onAdded?: (medication: Medication) => void }) {
+export function AddMedicationFlow({ cabinet, onClose, onAdded, onImported }: {
+  cabinet: Cabinet; onClose: () => void; onAdded?: (medication: Medication) => void; onImported?: () => void;
+}) {
   const { addMedication } = useLifeCare();
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [manual, setManual] = useState<Partial<MedicationDraft>>({});
@@ -67,6 +70,7 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
   const forms = medicationForms(scan?.result.status === 'found' ? scan.result.medication.form?.trim() ?? '' : draft.form);
   const [error, setError] = useState('');
   const [camera, setCamera] = useState<ReturnType<typeof requestCamera> | null>(null);
+  const [prescription, setPrescription] = useState(false);
   // Запрашиваем камеру при нажатии, до загрузки распознавателя.
   const startScanner = () => setCamera(requestCamera());
   useEffect(() => {
@@ -165,9 +169,18 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
       <label className="lc-field lc-field--name">
         <input disabled={saving || submitted} aria-label="Название препарата" value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Например, Ибупрофен" />
       </label>
-      <button className="lc-scan-button" onClick={startScanner}>
-        <Icon name="barcode" />{scan ? 'Сканировать снова' : 'Сканировать штрихкод'}
-      </button>
+      <div className="lc-entry-methods">
+        <button type="button" onClick={startScanner} aria-haspopup="dialog">
+          <span><Icon name="barcode" width={22} height={22} /></span>
+          {scan ? 'Сканировать снова' : 'Сканировать штрихкод'}
+          <Icon name="chevron" width={18} height={18} />
+        </button>
+        {!scan && !draft.name.trim() && !hasPackageEdits(manual) && <button type="button" onClick={() => setPrescription(true)} aria-haspopup="dialog">
+          <span><Icon name="document" width={21} height={21} /></span>
+          Фото назначения
+          <Icon name="chevron" width={18} height={18} />
+        </button>}
+      </div>
       {codeWarning}
       {scan && <ScanResult scan={scan} mismatch={mismatch} clear={() => { setNote(null); setScan(null); setError(''); }} apply={() => {
         setNote(null);
@@ -220,5 +233,14 @@ export function AddMedicationFlow({ cabinet, onClose, onAdded }: { cabinet: Cabi
       {error ? <p className="lc-form-error" role="alert">{error}</p> : null}
     </section> : null}
     {step === 3 ? <div className="lc-success"><div><Icon name="check" /></div><h3>{draft.name}</h3><p>{draft.form}{draft.packageDose ? ` · ${draft.packageDose}` : ''}</p><strong>Препарат добавлен в «{cabinet.name}»</strong><button className="lc-text-button" onClick={onClose}>Настроить прием позже</button></div> : null}
-  </Sheet><SheetPresence>{camera ? <BarcodeScanner camera={camera} retry={startScanner} onClose={() => setCamera(null)} onDetected={detect} /> : null}</SheetPresence></>;
+  </Sheet>
+  <SheetPresence>{camera ? <BarcodeScanner camera={camera} retry={startScanner} onClose={() => setCamera(null)} onDetected={detect} /> : null}</SheetPresence>
+  <SheetPresence>{prescription ? <PrescriptionSheet cabinet={cabinet} onClose={() => setPrescription(false)}
+    onDone={onImported ?? onClose} onPick={onAdded ? (row) => {
+      setManual({ name: row.name.trim(), form: row.form, packageDose: row.packageDose.trim(), unit: row.initialUnit });
+      setNote(null);
+      setError('');
+      setPrescription(false);
+      setStep(1);
+    } : undefined} /> : null}</SheetPresence></>;
 }

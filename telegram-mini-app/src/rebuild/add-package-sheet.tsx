@@ -51,7 +51,8 @@ export function AddPackageSheet({ medication, unit, onClose, onSaved }: {
           onChange={(event) => { setQuantity(event.target.value); setError(''); }} placeholder="Например, 20" />
       </label>
       <div className="lc-refill-preview" aria-live="polite">
-        <span>Сейчас <b>{amountText(current, unit)}</b></span>
+        {medication.initialUnit && !data.packages.some((pack) => pack.medicationId === medication.id)
+          ? <span>Первая упаковка</span> : <span>Сейчас <b>{amountText(current, unit)}</b></span>}
         {valid && <span>Станет <b>{amountText(current + amount, unit)}</b></span>}
       </div>
       <label className="lc-field">Срок годности <small>Необязательно</small>

@@ -36,6 +36,14 @@ test('Нужны явное согласие, включенное напоми�
   assert.deepEqual(alerts({ ...state(0), schedules: [ended] }), { b: 'empty' });
 });
 
+test('Для препарата из назначения нет предупреждения до первой упаковки', () => {
+  const data = state(0);
+  const medications = data.medications.map((item) => ({ ...item, initialUnit: 'шт.' }));
+  const alerts = (packages: typeof data.packages) => ({ ...stockAlerts({ ...data, medications, packages }, '2026-12-22') });
+  assert.deepEqual(alerts([]), {});
+  assert.deepEqual(alerts(data.packages.slice(0, 1)), { a: 'empty' });
+});
+
 test('Отсутствие таблицы доставки не прерывает работу планировщика', async () => {
   const missing = async () => { throw new Error('42P01'); };
   const report = await runStockReminders(missing as unknown as postgres.Sql, async () => assert.fail(), morning);

@@ -1,10 +1,16 @@
 import type { SVGProps } from 'react';
 
-type IconName = 'case' | 'calendar' | 'chart' | 'person' | 'plus' | 'chevron' | 'close' | 'check' | 'pill' | 'barcode' | 'bell' | 'bell-off';
+type IconName = 'case' | 'calendar' | 'chart' | 'person' | 'plus' | 'chevron' | 'close' | 'check' | 'pill' | 'barcode' | 'bell' | 'bell-off'
+  | 'document' | 'camera' | 'photo' | 'rotate' | 'lock';
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
   const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 1.8 };
   return <svg viewBox="0 0 24 24" aria-hidden="true" {...props} {...common}>
+    {name === 'document' && <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm0 0v6h6M8 12h8m-8 4h5"/>}
+    {name === 'camera' && <><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></>}
+    {name === 'photo' && <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 4-4 3 3 6-6 5 5"/></>}
+    {name === 'rotate' && <path d="M20 5v5h-5m5 0a8.5 8.5 0 1 0 .1 5"/>}
+    {name === 'lock' && <><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></>}
     {name === 'case' ? <><path d="M4 8.5h16v10H4z"/><path d="M8 8.5V6h8v2.5M4 13h16M10 13v2h4v-2"/></> : null}
     {name === 'calendar' ? <><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16M8 14h.01M12 14h.01M16 14h.01"/></> : null}
     {name === 'chart' ? <><path d="M4 20V4M4 20h17M8 16v-4M12 16V8M16 16v-7"/></> : null}

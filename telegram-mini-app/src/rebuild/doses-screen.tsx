@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { Cabinet, Medication } from './domain/models';
 import { AddMedicationFlow } from './add-medication-flow';
 import { ScheduleFlow } from './schedule-flow';
-import { amountText, occursOn, type StockOverview } from './domain/stock';
+import { amountText, isStockUnit, occursOn, type StockOverview } from './domain/stock';
 import { AddPackageSheet } from './add-package-sheet';
 import { useLifeCare } from './state/lifecare-store';
 import { EmptyState } from './ui/empty-state';
@@ -73,7 +73,10 @@ export function DosesScreen({ announce, stock }: { announce: (text: string) => v
       }} /> : null}</SheetPresence>
     <SheetPresence>{cabinetPickerOpen ? <CabinetPicker cabinets={data.cabinets} onClose={() => setCabinetPickerOpen(false)} onChoose={selectNewMedicationCabinet} /> : null}</SheetPresence>
     <SheetPresence>{cabinetForMedication ? <AddMedicationFlow cabinet={cabinetForMedication} onClose={() => setCabinetForMedication(null)} onAdded={(medication) => { setCabinetForMedication(null); setMedicationForSchedule(medication); }} /> : null}</SheetPresence>
-    <SheetPresence>{medicationForSchedule ? <ScheduleFlow medication={medicationForSchedule} unit={data.packages.find((item) => item.medicationId === medicationForSchedule.id)?.unit ?? 'шт.'} onClose={() => setMedicationForSchedule(null)} onSaved={() => {
+    <SheetPresence>{medicationForSchedule ? <ScheduleFlow medication={medicationForSchedule}
+      unit={data.packages.find((item) => item.medicationId === medicationForSchedule.id)?.unit
+        ?? (isStockUnit(medicationForSchedule.initialUnit) ? medicationForSchedule.initialUnit : 'шт.')}
+      onClose={() => setMedicationForSchedule(null)} onSaved={() => {
       setMedicationForSchedule(null);
       announce('График сохранен');
     }} /> : null}</SheetPresence></>;

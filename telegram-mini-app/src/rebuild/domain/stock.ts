@@ -4,7 +4,8 @@ import {
 } from '../../../../supabase/functions/_shared/stock.ts';
 
 export {
-  consumeStock, isStockAmount, normalizeStockReminder, occursOn, shouldRemindStock, type StockForecast, type StockReminder,
+  consumeStock, isStockAmount, isStockUnit, normalizeStockReminder, occursOn, shouldRemindStock,
+  type StockForecast, type StockReminder, type StockUnit,
 } from '../../../../supabase/functions/_shared/stock.ts';
 
 export type StockEntry = {
@@ -62,6 +63,7 @@ export function shortageText(forecast: StockForecast) {
 }
 
 export function reminderText(medication: Medication, forecast: StockForecast) {
+  if (forecast.awaitingPackage) return 'После этого можно настроить напоминание о запасе.';
   const settings = normalizeStockReminder(medication.stockReminder);
   if (!settings.enabled) return 'Выключено';
   if (forecast.mode === 'mixed') return 'Проверьте единицы учета';

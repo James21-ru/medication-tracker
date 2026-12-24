@@ -180,7 +180,8 @@ function CabinetScreen({ announce, stock }: { announce: (text: string) => void; 
       setCreateOpen(false);
       announce(created ? 'Аптечка создана' : 'Аптечка выбрана');
     }} /> : null}</SheetPresence>
-    <SheetPresence>{addOpen && selectedCabinet ? <AddMedicationFlow cabinet={selectedCabinet} onClose={() => setAddOpen(false)} /> : null}</SheetPresence>
+    <SheetPresence>{addOpen && selectedCabinet ? <AddMedicationFlow key={selectedCabinet.id} cabinet={selectedCabinet}
+      onClose={() => setAddOpen(false)} onImported={() => { resetFilters(); setAddOpen(false); }} /> : null}</SheetPresence>
     <SheetPresence>{addCabinetChooserOpen ? <CabinetChooser current={selectedCabinet} onClose={() => setAddCabinetChooserOpen(false)} onSelect={(cabinet) => { setCabinetId(cabinet.id); setAddCabinetChooserOpen(false); setAddOpen(true); }} onCreate={() => { setAddCabinetChooserOpen(false); setCreateOpen(true); }} /> : null}</SheetPresence>
     <SheetPresence>{chooserOpen ? <CabinetChooser current={selectedCabinet} onClose={() => setChooserOpen(false)} onSelect={(cabinet) => { setCabinetId(cabinet.id); setChooserOpen(false); }} onCreate={() => { setChooserOpen(false); setCreateOpen(true); }} /> : null}</SheetPresence>
     <SheetPresence>{detailMedication && detailForecast ? <MedicationDetail announce={announce} medication={detailMedication}
@@ -204,16 +205,21 @@ function MedicationDetail({ medication, forecast, today, onClose, announce }: {
   const asNeededSchedule = data.schedules.find((item) => item.medicationId === medication.id && item.active && item.frequency === 'as-needed');
   return <>
     <Sheet title="Карточка препарата" onClose={onClose}
-      footer={<div className="lc-flow-actions">
+      footer={<div className="lc-flow-actions lc-medication-footer">
         <button className="lc-secondary-button" onClick={() => setPackageOpen(true)}>Пополнить</button>
         <button className="lc-primary-button" onClick={() => setScheduleOpen(true)}>{schedule ? 'Изменить график' : 'Настроить прием'}</button>
       </div>}>
       <div className="lc-medication-detail">
-        <div className="lc-medication-detail__icon"><Icon name="pill" /></div>
-        <h2>{medication.name}</h2>
-        <p>{medication.form}{medication.packageDose ? ` · ${medication.packageDose}` : ''}</p>
+        <div className="lc-medication-detail__heading">
+          <div className="lc-medication-detail__icon"><Icon name="pill" width={28} height={28} /></div>
+          <div>
+            <h2>{medication.name}</h2>
+            <p>{medication.form}{medication.packageDose ? ` · ${medication.packageDose}` : ''}</p>
+          </div>
+        </div>
         <DispensingDetails value={medication.dispensing} />
-        <StockDetail medication={medication} forecast={forecast} onConfigure={() => setReminderOpen(true)} />
+        <StockDetail medication={medication} forecast={forecast} onConfigure={() => setReminderOpen(true)}
+          onAddPackage={() => setPackageOpen(true)} />
         <section><span>График</span><strong>{schedule
           ? `${schedule.frequency === 'daily' ? 'Каждый день' : schedule.frequency === 'as-needed' ? 'По необходимости' : 'Настроен'}${schedule.frequency === 'as-needed' ? '' : ` в ${schedule.times.map((item) => item.time).join(', ')}`}`
           : 'Не настроен'}</strong></section>
@@ -222,7 +228,7 @@ function MedicationDetail({ medication, forecast, today, onClose, announce }: {
           <button onClick={() => setEditOpen(true)}>Изменить данные</button>
           <button onClick={() => setDeleteOpen(true)}>Удалить препарат</button>
         </div>
-        <div className="lc-package-list"><h3>Упаковки</h3>
+        {!forecast.awaitingPackage && <div className="lc-package-list"><h3>Упаковки</h3>
           {packages.sort((a, b) => (a.expiresOn ?? '9999-12-31').localeCompare(b.expiresOn ?? '9999-12-31')).map((pack) => {
             const expired = pack.expiresOn && pack.expiresOn < today;
             return <div key={pack.id}>
@@ -232,7 +238,7 @@ function MedicationDetail({ medication, forecast, today, onClose, announce }: {
               <em className={expired ? 'is-expired' : ''}>{expired ? 'Просрочена' : pack.quantity > 0 ? 'Пригодна' : 'Пустая'}</em>
             </div>;
           })}
-        </div>
+        </div>}
       </div>
     </Sheet>
     <SheetPresence>{scheduleOpen ? <ScheduleFlow medication={medication} unit={unit} schedule={schedule}
@@ -240,14 +246,15 @@ function MedicationDetail({ medication, forecast, today, onClose, announce }: {
         setScheduleOpen(false);
         announce('График сохранен');
       }} /> : null}</SheetPresence>
-    <SheetPresence>{reminderOpen ? <StockReminderSheet medication={medication} forecast={forecast}
+    <SheetPresence>{reminderOpen && !forecast.awaitingPackage ? <StockReminderSheet medication={medication} forecast={forecast}
       onClose={() => setReminderOpen(false)} onSaved={() => {
         setReminderOpen(false);
         announce('Настройки напоминания сохранены');
       }} /> : null}</SheetPresence>
     <SheetPresence>{packageOpen ? <AddPackageSheet medication={medication} unit={unit} onClose={() => setPackageOpen(false)}
       onSaved={() => { setPackageOpen(false); announce('Упаковка добавлена'); }} /> : null}</SheetPresence>
-    <SheetPresence>{manualDoseOpen && asNeededSchedule ? <ManualDoseSheet medication={medication} schedule={asNeededSchedule} onClose={() => setManualDoseOpen(false)} /> : null}</SheetPresence>
+    <SheetPresence>{manualDoseOpen && asNeededSchedule ? <ManualDoseSheet medication={medication} unit={unit}
+      schedule={asNeededSchedule} onClose={() => setManualDoseOpen(false)} /> : null}</SheetPresence>
     <SheetPresence>{editOpen ? <EditMedicationSheet medication={medication} onClose={() => setEditOpen(false)} /> : null}</SheetPresence>
     <SheetPresence>{deleteOpen ? <DeleteMedicationSheet medication={medication} onClose={() => setDeleteOpen(false)} onDeleted={onClose} /> : null}</SheetPresence></>;
 }

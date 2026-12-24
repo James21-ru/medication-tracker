@@ -16,6 +16,7 @@ type ItemProps = { medication: Medication; forecast: StockForecast };
 type Announce = (text: string) => void;
 
 function summary(forecast: StockForecast) {
+  if (forecast.awaitingPackage) return 'Запас не указан';
   if (forecast.status === 'unknown') return 'Проверьте график и единицы учета';
   if (forecast.status === 'empty') return forecast.expiredQuantity > 0 ? 'Нет годных упаковок' : 'Запас закончился';
   return amountText(forecast.quantity, forecast.unit);
@@ -36,26 +37,37 @@ export function StockLabel({ medication, forecast }: ItemProps) {
   </div>;
 }
 
-export function StockDetail({ medication, forecast, onConfigure }: ItemProps & { onConfigure: () => void }) {
+export function StockDetail({ medication, forecast, onConfigure, onAddPackage }: ItemProps & {
+  onConfigure: () => void; onAddPackage: () => void;
+}) {
   const settings = normalizeStockReminder(medication.stockReminder);
   const active = shouldRemindStock(forecast, settings);
-  return <>
+  return <div className="lc-stock-panel">
     <div className="lc-stock-detail" data-tone={tone(forecast, active)}>
-      <div><span>В наличии</span><strong>{summary(forecast)}</strong></div>
+      <div>
+        {forecast.status !== 'empty' && forecast.status !== 'unknown' && <span>В наличии</span>}
+        <strong>{summary(forecast)}</strong>
+      </div>
       {forecast.shortageOn && <p>{shortageText(forecast)}</p>}
-      {forecast.mode === 'schedule' && !forecast.shortageOn && <p>
+      {!forecast.awaitingPackage && forecast.mode === 'schedule' && !forecast.shortageOn && <p>
         {forecast.courseCovered ? 'Все оставшиеся приемы обеспечены.' : 'По графику запаса хватает на ближайшие 90 дней.'}
       </p>}
       {forecast.expiredQuantity > 0 && forecast.quantity > 0 && <small>
         Просрочено {amountText(forecast.expiredQuantity, forecast.unit)}. В остаток не входит.
       </small>}
     </div>
-    <button className="lc-stock-setting" onClick={onConfigure}>
-      <Icon name={settings.enabled ? 'bell' : 'bell-off'} />
-      <span>Напоминание о запасе<small>{reminderText(medication, forecast)}</small></span>
-      <Icon name="chevron" />
+    <button type="button" className="lc-stock-setting" aria-haspopup="dialog"
+      onClick={forecast.awaitingPackage ? onAddPackage : onConfigure}>
+      <span className="lc-stock-setting__icon" data-enabled={forecast.awaitingPackage || settings.enabled}>
+        <Icon name={forecast.awaitingPackage ? 'plus' : settings.enabled ? 'bell' : 'bell-off'} width={20} height={20} />
+      </span>
+      <span className="lc-stock-setting__text">
+        {forecast.awaitingPackage ? 'Добавьте упаковку' : 'Напоминание о запасе'}
+        <small>{reminderText(medication, forecast)}</small>
+      </span>
+      <Icon name="chevron" width={18} height={18} />
     </button>
-  </>;
+  </div>;
 }
 
 function bannerSummary(reminders: StockEntry[]) {
@@ -74,9 +86,9 @@ export function StockBanner({ stock, announce }: { stock: StockOverview; announc
   const { reminders } = stock;
   return <>
     {reminders.length > 0 && <button className="lc-stock-banner" onClick={() => setOpen(true)}>
-      <span className="lc-stock-symbol"><Icon name="bell" /></span>
+      <span className="lc-stock-symbol"><Icon name="bell" width={22} height={22} /></span>
       <span><strong>Пора пополнить <b>{reminders.length}</b></strong><small>{bannerSummary(reminders)}</small></span>
-      <Icon name="chevron" />
+      <Icon name="chevron" width={18} height={18} />
     </button>}
     <SheetPresence>{open ? <RestockList stock={stock} announce={announce} onClose={() => setOpen(false)} /> : null}</SheetPresence>
   </>;

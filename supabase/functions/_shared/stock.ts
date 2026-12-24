@@ -5,7 +5,13 @@ export type StockReminder = {
   telegram: boolean;
 };
 
+export type StockUnit = 'шт.' | 'мл' | 'г';
+export function isStockUnit(value: unknown): value is StockUnit {
+  return value === 'шт.' || value === 'мл' || value === 'г';
+}
+
 export type StockForecast = {
+  awaitingPackage?: true;
   status: 'ok' | 'low' | 'empty' | 'unknown';
   quantity: number;
   unit: string;
@@ -53,7 +59,7 @@ type Schedule = Calendar & {
 };
 type Pack = { medicationId: string; quantity: number; unit: string; expiresOn?: string | null };
 export type StockData = {
-  medications?: readonly { id: string; stockReminder?: unknown }[];
+  medications?: readonly { id: string; stockReminder?: unknown; initialUnit?: unknown }[];
   packages?: readonly Pack[];
   schedules?: readonly Schedule[];
   doseRecords?: readonly { slotId: string; status: string }[];
@@ -275,7 +281,14 @@ export function forecastStock<T extends StockData>(data: T | null | undefined, t
     const id = medication?.id;
     if (typeof id !== 'string' || !id) continue;
     const settings = normalizeStockReminder(medication.stockReminder);
-    result.set(id, forecastOne(packs.get(id) ?? [], schedules.get(id) ?? [], settings, first, dates, completed));
+    const forecast = forecastOne(packs.get(id) ?? [], schedules.get(id) ?? [], settings, first, dates, completed);
+    // До первой упаковки запас импортированного препарата неизвестен. Пустая упаковка уже означает ноль.
+    if (isStockUnit(medication.initialUnit) && !packs.has(id)) {
+      result.set(id, {
+        ...forecast, awaitingPackage: true, status: 'unknown', unit: medication.initialUnit,
+        shortageOn: null, shortageTime: null, daysLeft: null, courseCovered: false,
+      });
+    } else result.set(id, forecast);
   }
   return result;
 }
